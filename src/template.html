@@ -1,0 +1,466 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>用以促学 · 情境化任务生成器与闯关工作台 v0.1.0</title>
+  <meta name="description" content="把正在学的知识点变成 3 个必须用到它才能过关、做错会看到真实后果的递进情境任务。" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23f5f3ef'/%3E%3Cpath d='M7 22l5-6 4 3 8-10' fill='none' stroke='%232f5d45' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='24' cy='9' r='2.5' fill='%23b8895a'/%3E%3C/svg%3E" />
+  <style>
+    :root {
+      --bg: #f5f3ef;
+      --paper: #fffdf9;
+      --paper-alt: #ece8df;
+      --ink: #2b2a27;
+      --ink-muted: #6b655b;
+      --border: #ddd6c9;
+      --border-strong: #c3baa9;
+      --accent: #2f5d45;
+      --accent-dark: #234836;
+      --accent-bg: #e6efe6;
+      --ochre: #b8895a;
+      --ochre-dark: #8a6238;
+      --red: #a6402f;
+      --red-bg: #f8e9e4;
+      --shadow: 0 2px 10px rgba(43, 42, 39, 0.05);
+      --radius: 12px;
+      --font-serif: "Songti SC", "Noto Serif SC", "Source Han Serif SC", Georgia, serif;
+      --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: 15px;
+      line-height: 1.65;
+      -webkit-text-size-adjust: 100%;
+    }
+    a { color: var(--accent); }
+    .wrap { max-width: 1120px; margin: 0 auto; padding: 28px 20px 60px; }
+    header.hero { border-bottom: 1px solid var(--border); padding-bottom: 20px; margin-bottom: 24px; }
+    .eyebrow { font-size: 12px; letter-spacing: 0.14em; color: var(--accent); font-weight: 600; text-transform: uppercase; }
+    h1 { font-family: var(--font-serif); font-size: 32px; margin: 6px 0 8px; line-height: 1.25; }
+    .lead { color: var(--ink-muted); margin: 0 0 12px; max-width: 820px; }
+    .pair-link {
+      display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center;
+      background: var(--accent-bg); border: 1px solid #c6dccb; border-radius: 999px;
+      padding: 6px 14px; font-size: 13px; text-decoration: none; color: var(--accent-dark);
+    }
+    nav.tabs { display: flex; gap: 8px; flex-wrap: wrap; margin: 20px 0; }
+    nav.tabs a { text-decoration: none; color: var(--ink); border: 1px solid var(--border); background: var(--paper); padding: 6px 12px; border-radius: 999px; font-size: 13px; }
+    section.panel { background: var(--paper); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); padding: 22px; margin-bottom: 22px; }
+    h2 { font-family: var(--font-serif); font-size: 22px; margin: 0 0 6px; }
+    h2 .mod { color: var(--accent); margin-right: 8px; font-family: var(--font-mono); font-size: 16px; }
+    .sub { color: var(--ink-muted); margin: 0 0 16px; font-size: 14px; }
+    .form-grid { display: grid; grid-template-columns: 2fr 1.2fr 1.2fr; gap: 16px; }
+    label.field { display: block; font-weight: 600; font-size: 13px; margin-bottom: 6px; }
+    input[type="text"], textarea {
+      width: 100%; font: inherit; color: var(--ink); background: #fff;
+      border: 1px solid var(--border-strong); border-radius: 8px; padding: 9px 11px;
+    }
+    textarea { min-height: 64px; resize: vertical; }
+    input:focus, textarea:focus, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .choices { display: flex; flex-wrap: wrap; gap: 6px; }
+    .choices label { border: 1px solid var(--border-strong); border-radius: 999px; padding: 6px 12px; cursor: pointer; font-size: 13px; background: #fff; }
+    .choices input { position: absolute; opacity: 0; pointer-events: none; }
+    .choices label:has(input:checked) { background: var(--accent); color: #fff; border-color: var(--accent); }
+    .choices label:has(input:focus-visible) { outline: 2px solid var(--ochre); outline-offset: 1px; }
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; align-items: center; }
+    .chips span { font-size: 12px; color: var(--ink-muted); }
+    .chip { font: inherit; font-size: 12px; border: 1px dashed var(--border-strong); background: var(--paper-alt); border-radius: 999px; padding: 4px 10px; cursor: pointer; color: var(--ink); }
+    .chip:hover { border-color: var(--accent); }
+    .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; align-items: center; }
+    button.btn { font: inherit; font-weight: 600; border-radius: 8px; padding: 9px 16px; cursor: pointer; border: 1px solid var(--accent); background: var(--accent); color: #fff; }
+    button.btn:hover { background: var(--accent-dark); }
+    button.btn.secondary { background: #fff; color: var(--accent); }
+    button.btn.secondary:hover { background: var(--accent-bg); }
+    button.btn.warn { background: #fff; color: var(--ochre-dark); border-color: var(--ochre); }
+    button.btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    button.btn.small { padding: 5px 10px; font-size: 13px; }
+    .msg { margin-top: 10px; font-size: 13px; min-height: 1.2em; }
+    .msg.error { color: var(--red); }
+    .msg.ok { color: var(--accent); }
+    .quest-meta { font-size: 13px; color: var(--ink-muted); margin: 18px 0 10px; }
+    .quest-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+    article.quest { border: 1px solid var(--border); border-top: 4px solid var(--accent); border-radius: 10px; padding: 14px; background: #fff; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+    article.quest[data-stage="L2"] { border-top-color: #5d8a6f; }
+    article.quest[data-stage="L3"] { border-top-color: var(--ochre); }
+    .stage-tag { display: inline-block; font-family: var(--font-mono); font-size: 12px; font-weight: 700; color: var(--accent); background: var(--accent-bg); padding: 2px 8px; border-radius: 6px; }
+    article.quest h3 { font-size: 16px; margin: 6px 0 0; line-height: 1.4; }
+    .block .k { font-size: 12px; font-weight: 700; color: var(--ink-muted); letter-spacing: 0.04em; }
+    .block p { margin: 2px 0 0; font-size: 14px; }
+    .block.fail { background: var(--red-bg); border-radius: 8px; padding: 8px 10px; }
+    .block.fail .k { color: var(--red); }
+    .block ul, .gate-list { margin: 4px 0 0; padding-left: 18px; font-size: 13.5px; }
+    .gate-list li { margin-bottom: 6px; }
+    .gate-list label { display: flex; gap: 8px; align-items: flex-start; cursor: pointer; }
+    .gate-list input { margin-top: 5px; accent-color: var(--accent); width: 16px; height: 16px; flex: none; }
+    .stage-status { font-size: 13px; font-weight: 700; padding: 4px 8px; border-radius: 6px; background: var(--paper-alt); display: inline-block; }
+    .stage-status.pass { background: var(--accent); color: #fff; }
+    .stage-status.locked { color: var(--ink-muted); }
+    .fail-form { border-top: 1px dashed var(--border); padding-top: 10px; display: none; }
+    .fail-form.open { display: block; }
+    .fail-form label { font-size: 12px; font-weight: 600; display: block; margin: 6px 0 3px; }
+    .failure-log { font-size: 12.5px; color: var(--ink-muted); margin: 0; padding-left: 16px; }
+    .ledger-table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 8px; }
+    .ledger-table th, .ledger-table td { border-bottom: 1px solid var(--border); padding: 7px 6px; text-align: left; vertical-align: top; word-break: break-word; }
+    .ledger-table th { color: var(--ink-muted); font-weight: 600; background: var(--paper-alt); }
+    .pill { font-size: 12px; font-weight: 700; border-radius: 6px; padding: 1px 6px; }
+    .pill.pass { background: var(--accent-bg); color: var(--accent-dark); }
+    .pill.fail { background: var(--red-bg); color: var(--red); }
+    .stats { display: grid; grid-template-columns: 1.4fr 1fr; gap: 18px; align-items: start; }
+    .progress-svg { width: 100%; height: auto; display: block; border: 1px solid var(--border); border-radius: 10px; }
+    .kpis { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    .kpi { background: var(--paper-alt); border-radius: 10px; padding: 10px 12px; }
+    .kpi b { display: block; font-size: 22px; font-family: var(--font-serif); color: var(--accent); }
+    .kpi span { font-size: 12px; color: var(--ink-muted); }
+    pre.md { background: #2b2a27; color: #f5f3ef; padding: 12px; border-radius: 8px; font-family: var(--font-mono); font-size: 12px; white-space: pre-wrap; word-break: break-word; max-height: 320px; overflow: auto; }
+    footer { color: var(--ink-muted); font-size: 13px; border-top: 1px solid var(--border); padding-top: 16px; }
+    .table-scroll { overflow-x: auto; }
+    @media (max-width: 860px) {
+      .form-grid, .quest-grid, .stats { grid-template-columns: minmax(0, 1fr); }
+      h1 { font-size: 26px; }
+      section.panel { padding: 16px; }
+      .wrap { padding: 20px 14px 48px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="hero">
+      <div class="eyebrow">Learn by Using · Quests · v0.1.0</div>
+      <h1>用以促学：情境化任务生成器与闯关工作台</h1>
+      <p class="lead">把「正在学的知识点」变成 3 个递进的真实情境任务：<strong>不用到这个知识就过不了关，做错会看到真实的失败后果</strong>，并且只能靠客观勾选的验收项过关。不做换皮刷题。</p>
+      <a class="pair-link" id="pair-link-top" href="https://zhoujinq.github.io/learn-not-hoard/" target="_blank" rel="noopener">配对方法 ← 反囤积学习工作台 learn-not-hoard：那边管住「只囤资料不动手」，这边负责「设计必须动手才能过关的情境」</a>
+    </header>
+
+    <nav class="tabs" aria-label="模块导航">
+      <a href="#module-a">A · 情境任务生成器</a>
+      <a href="#module-b">B · 闯关验收与错因沉淀</a>
+      <a href="#module-c">C · 进度统计与战果导出</a>
+    </nav>
+
+    <section class="panel" id="module-a" aria-labelledby="title-a">
+      <h2 id="title-a"><span class="mod">A</span>情境任务生成器</h2>
+      <p class="sub">输入知识点，选择当前水平和可用时长，生成 L1 最小闭环 → L2 边界踩坑 → L3 排错/重构 三张递进任务卡。</p>
+      <div class="form-grid">
+        <div>
+          <label class="field" for="input-topic">正在学的知识点</label>
+          <input type="text" id="input-topic" maxlength="60" placeholder="例如：SQL 索引优化" autocomplete="off" />
+          <div class="chips" id="example-chips"><span>一键填充示例：</span></div>
+        </div>
+        <div>
+          <span class="field" id="label-level">当前水平</span>
+          <div class="choices" role="radiogroup" aria-labelledby="label-level">
+            <label><input type="radio" name="level" value="concept" checked />刚看概念</label>
+            <label><input type="radio" name="level" value="copy" />会照抄</label>
+            <label><input type="radio" name="level" value="debug" />想实战排错</label>
+          </div>
+        </div>
+        <div>
+          <span class="field" id="label-duration">可用时长</span>
+          <div class="choices" role="radiogroup" aria-labelledby="label-duration">
+            <label><input type="radio" name="duration" value="15" />15 分钟</label>
+            <label><input type="radio" name="duration" value="30" checked />30 分钟</label>
+            <label><input type="radio" name="duration" value="60" />60 分钟</label>
+          </div>
+        </div>
+      </div>
+      <div class="actions">
+        <button class="btn" id="btn-generate" type="button">生成 3 张递进任务卡</button>
+      </div>
+      <div class="msg" id="gen-msg" role="status" aria-live="polite"></div>
+      <div class="quest-meta" id="quest-meta"></div>
+      <div class="quest-grid" id="quest-cards"></div>
+    </section>
+
+    <section class="panel" id="module-b" aria-labelledby="title-b">
+      <h2 id="title-b"><span class="mod">B</span>闯关验收与错因沉淀台</h2>
+      <p class="sub">逐项勾选验收条件：<strong>只有全部勾选才判定 PASS</strong>。按 L1 → L2 → L3 顺序闯关；卡壳或失败时，必须写下「实际看到的失败后果 + 错因定位」，自动沉淀进已攻克能力账本。</p>
+      <div class="quest-grid" id="gate-cards"><p class="sub" id="gate-empty">请先在模块 A 生成任务卡。</p></div>
+      <h3 style="margin:22px 0 4px;font-size:17px;">已攻克能力账本</h3>
+      <div class="msg" id="ledger-msg" role="status" aria-live="polite"></div>
+      <div class="table-scroll">
+        <table class="ledger-table" id="ledger-table">
+          <thead><tr><th>时间</th><th>知识点</th><th>关卡</th><th>结果</th><th>失败后果 / 错因</th></tr></thead>
+          <tbody id="ledger-body"><tr><td colspan="5">暂无记录</td></tr></tbody>
+        </table>
+      </div>
+      <div class="actions"><button class="btn secondary small" id="btn-clear-ledger" type="button">清空账本</button></div>
+    </section>
+
+    <section class="panel" id="module-c" aria-labelledby="title-c">
+      <h2 id="title-c"><span class="mod">C</span>闯关进度统计与战果导出</h2>
+      <p class="sub">纯 SVG 柱状图按关卡统计通过与失败记录；一键导出 Markdown 战果。</p>
+      <div class="stats">
+        <div id="chart-box"></div>
+        <div class="kpis" id="kpis"></div>
+      </div>
+      <div class="actions">
+        <button class="btn" id="btn-export-md" type="button">导出 Markdown 战果</button>
+        <button class="btn secondary" id="btn-copy-md" type="button">复制 Markdown</button>
+        <a class="pair-link" id="pair-link-bottom" href="https://github.com/zhoujinq/learn-not-hoard" target="_blank" rel="noopener">配对仓库：learn-not-hoard →</a>
+      </div>
+      <div class="msg" id="export-msg" role="status" aria-live="polite"></div>
+      <pre class="md" id="md-preview" aria-label="Markdown 预览"></pre>
+    </section>
+
+    <footer>
+      learn-by-using-quests v0.1.0 · 零外部依赖，数据只保存在本机浏览器 localStorage · 所有示例均为虚构情境 ·
+      <a href="https://zhoujinq.github.io/learn-not-hoard/" target="_blank" rel="noopener">learn-not-hoard 在线工作台</a>
+    </footer>
+  </div>
+
+  <script id="core-logic">
+/*__CORE__*/
+  </script>
+  <script id="ui-logic">
+  (function () {
+    "use strict";
+    var C = globalThis.LearnByUsingQuests;
+    var esc = C.esc;
+    var $ = function (sel) { return document.querySelector(sel); };
+
+    var storage = null;
+    try { storage = window.localStorage; } catch (e) { storage = null; }
+    var memoryStore = { _m: {}, getItem: function (k) { return k in this._m ? this._m[k] : null; }, setItem: function (k, v) { this._m[k] = String(v); } };
+    if (!storage) storage = memoryStore;
+
+    var ledger = C.loadLedger(storage);
+    var current = null;
+    var run = []; // per stage: { checked: [], failures: [], passed: bool }
+
+    function selected(name) {
+      var el = document.querySelector('input[name="' + name + '"]:checked');
+      return el ? el.value : "";
+    }
+
+    // chips
+    var chips = $("#example-chips");
+    C.listExamples().forEach(function (ex) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = "chip";
+      b.dataset.topic = ex.topic;
+      b.textContent = ex.topic;
+      b.title = ex.domain;
+      b.addEventListener("click", function () {
+        $("#input-topic").value = ex.topic;
+        generate();
+      });
+      chips.appendChild(b);
+    });
+
+    function setMsg(sel, text, kind) {
+      var el = $(sel);
+      el.textContent = text || "";
+      el.className = "msg" + (kind ? " " + kind : "");
+    }
+
+    function list(items, cls) {
+      return '<ul class="' + (cls || "") + '">' + items.map(function (t) { return "<li>" + esc(t) + "</li>"; }).join("") + "</ul>";
+    }
+
+    function generate() {
+      var input = { topic: $("#input-topic").value, level: selected("level"), duration: Number(selected("duration")) };
+      var res = C.generateQuests(input);
+      if (!res.ok) {
+        setMsg("#gen-msg", res.errors.join("；"), "error");
+        return;
+      }
+      var v = C.validateQuestSet(res);
+      if (!v.ok) {
+        setMsg("#gen-msg", "生成结果不完整：" + v.problems.join("；"), "error");
+        return;
+      }
+      current = res;
+      run = res.quests.map(function (q) { return { checked: q.checks.map(function () { return false; }), failures: [], passed: false }; });
+      setMsg("#gen-msg", "已生成 3 张递进任务卡，去模块 B 开始闯关。", "ok");
+      renderQuests();
+      renderGates();
+      renderStats();
+    }
+
+    function renderQuests() {
+      var box = $("#quest-cards");
+      if (!current) { box.innerHTML = ""; $("#quest-meta").textContent = ""; return; }
+      $("#quest-meta").textContent = "知识点：" + current.topic + " ｜ 领域：" + current.domain + " ｜ 水平：" + current.levelLabel + " ｜ 可用时长：" + current.duration + " 分钟" + (current.exampleId === "generic" ? " ｜ 自定义知识点（通用情境模板）" : " ｜ 内置领域情境");
+      box.innerHTML = current.quests.map(function (q) {
+        return '<article class="quest" data-stage="' + q.stage + '">' +
+          '<div><span class="stage-tag">' + q.stage + " · " + esc(q.stageName) + '</span> <span class="stage-tag">约 ' + q.minutes + ' 分钟</span></div>' +
+          "<h3>" + esc(q.title) + "</h3>" +
+          '<div class="block"><div class="k">① 真实情境</div><p>' + esc(q.scenario) + "</p></div>" +
+          '<div class="block"><div class="k">本关聚焦</div><p>' + esc(q.focus) + "</p></div>" +
+          '<div class="block"><div class="k">② 为什么不用这个知识就过不了关</div><p>' + esc(q.why) + "</p></div>" +
+          '<div class="block fail"><div class="k">③ 做错会看到的真实失败后果</div><p>' + esc(q.failure) + "</p></div>" +
+          '<div class="block"><div class="k">难度约束（按当前水平）</div>' + list(q.twists) + "</div>" +
+          '<div class="block"><div class="k">④ 客观验收检查项（' + q.checks.length + " 条）</div>" + list(q.checks) + "</div>" +
+          "</article>";
+      }).join("");
+    }
+
+    function renderGates() {
+      var box = $("#gate-cards");
+      if (!current) { box.innerHTML = '<p class="sub" id="gate-empty">请先在模块 A 生成任务卡。</p>'; return; }
+      box.innerHTML = current.quests.map(function (q, i) {
+        var st = run[i];
+        var unlocked = i === 0 || run[i - 1].passed;
+        var ev = C.evaluateStage(q, st.checked);
+        var statusHtml = st.passed ? '<span class="stage-status pass" data-status="pass">PASS ✓</span>'
+          : unlocked ? '<span class="stage-status" data-status="open">进行中 · 已勾 ' + ev.checked + " / " + ev.total + "</span>"
+          : '<span class="stage-status locked" data-status="locked">🔒 需先通过 ' + current.quests[i - 1].stage + "</span>";
+        var disabled = !unlocked || st.passed ? " disabled" : "";
+        var checks = q.checks.map(function (c, j) {
+          return '<li><label><input type="checkbox" data-stage-idx="' + i + '" data-check-idx="' + j + '"' + (st.checked[j] ? " checked" : "") + disabled + " /><span>" + esc(c) + "</span></label></li>";
+        }).join("");
+        var flog = st.failures.length ? '<ul class="failure-log">' + st.failures.map(function (f) { return "<li>后果：" + esc(f.consequence) + " ｜ 错因：" + esc(f.cause) + "</li>"; }).join("") + "</ul>" : "";
+        return '<article class="quest gate" data-stage="' + q.stage + '" data-idx="' + i + '">' +
+          '<div><span class="stage-tag">' + q.stage + " · " + esc(q.stageName) + "</span> " + statusHtml + "</div>" +
+          "<h3>" + esc(q.title) + "</h3>" +
+          '<div class="block fail"><div class="k">预期失败后果（对照用）</div><p>' + esc(q.failure) + "</p></div>" +
+          '<ul class="gate-list">' + checks + "</ul>" +
+          flog +
+          '<div class="actions">' +
+          '<button class="btn small btn-pass" type="button" data-idx="' + i + '"' + (unlocked && !st.passed && ev.pass ? "" : " disabled") + ">提交验收</button>" +
+          '<button class="btn small warn btn-fail" type="button" data-idx="' + i + '"' + disabled + ">卡壳 / 失败，记录错因</button>" +
+          "</div>" +
+          '<div class="gate-msg msg" data-idx="' + i + '" role="status"></div>' +
+          '<div class="fail-form" data-idx="' + i + '">' +
+          '<label>实际看到的失败后果（必填）</label><textarea class="f-consequence" placeholder="例如：EXPLAIN 仍显示 type=ALL，rows 约 50 万"></textarea>' +
+          '<label>错因定位（必填）</label><textarea class="f-cause" placeholder="例如：联合索引把 created_at 放在了 user_id 前面"></textarea>' +
+          '<div class="actions"><button class="btn small btn-save-fail" type="button" data-idx="' + i + '">保存失败记录</button>' +
+          '<button class="btn small secondary btn-cancel-fail" type="button" data-idx="' + i + '">取消</button></div>' +
+          '<div class="fail-msg msg" role="status"></div>' +
+          "</div></article>";
+      }).join("");
+    }
+
+    function gateMsg(i, text, kind) {
+      var el = document.querySelector('.gate-msg[data-idx="' + i + '"]');
+      if (el) { el.textContent = text; el.className = "gate-msg msg" + (kind ? " " + kind : ""); }
+    }
+
+    $("#gate-cards").addEventListener("change", function (e) {
+      var t = e.target;
+      if (!t.matches('input[type="checkbox"][data-stage-idx]')) return;
+      var i = Number(t.dataset.stageIdx), j = Number(t.dataset.checkIdx);
+      run[i].checked[j] = t.checked;
+      renderGates();
+    });
+
+    $("#gate-cards").addEventListener("click", function (e) {
+      var b = e.target.closest("button");
+      if (!b || !current) return;
+      var i = Number(b.dataset.idx);
+      var q = current.quests[i];
+      if (b.classList.contains("btn-pass")) {
+        var res = C.recordStage(ledger, { outcome: "pass", quest: q, checked: run[i].checked, topic: current.topic, failures: run[i].failures });
+        if (!res.ok) { gateMsg(i, res.errors.join("；"), "error"); return; }
+        ledger = res.ledger;
+        C.saveLedger(storage, ledger);
+        run[i].passed = true;
+        renderGates();
+        renderLedger();
+        renderStats();
+      } else if (b.classList.contains("btn-fail")) {
+        var form = document.querySelector('.fail-form[data-idx="' + i + '"]');
+        form.classList.add("open");
+        form.querySelector(".f-consequence").focus();
+      } else if (b.classList.contains("btn-cancel-fail")) {
+        document.querySelector('.fail-form[data-idx="' + i + '"]').classList.remove("open");
+      } else if (b.classList.contains("btn-save-fail")) {
+        var f = document.querySelector('.fail-form[data-idx="' + i + '"]');
+        var failure = { consequence: f.querySelector(".f-consequence").value, cause: f.querySelector(".f-cause").value };
+        var r2 = C.recordStage(ledger, { outcome: "fail", quest: q, failure: failure, topic: current.topic });
+        var fm = f.querySelector(".fail-msg");
+        if (!r2.ok) { fm.textContent = r2.errors.join("；"); fm.className = "fail-msg msg error"; return; }
+        ledger = r2.ledger;
+        C.saveLedger(storage, ledger);
+        run[i].failures.push(r2.entry.failures[0]);
+        renderGates();
+        renderLedger();
+        renderStats();
+        gateMsg(i, "已记录失败后果与错因。修正后重新逐项验收。", "ok");
+      }
+    });
+
+    function fmtTime(iso) {
+      var d = new Date(iso);
+      if (isNaN(d.getTime())) return esc(iso);
+      var p = function (n) { return String(n).padStart(2, "0"); };
+      return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + " " + p(d.getHours()) + ":" + p(d.getMinutes());
+    }
+
+    function renderLedger() {
+      var body = $("#ledger-body");
+      if (!ledger.entries.length) { body.innerHTML = '<tr><td colspan="5">暂无记录</td></tr>'; return; }
+      body.innerHTML = ledger.entries.slice().reverse().map(function (en) {
+        var fl = en.failures.length ? en.failures.map(function (f) { return "后果：" + esc(f.consequence) + "<br>错因：" + esc(f.cause); }).join("<hr style='border:0;border-top:1px dashed #ddd6c9'>") : "—";
+        return "<tr><td>" + fmtTime(en.at) + "</td><td>" + esc(en.topic) + "</td><td>" + esc(en.stage + " " + en.stageName) + "</td><td>" +
+          (en.status === "passed" ? '<span class="pill pass">PASS</span>' : '<span class="pill fail">FAILED</span>') + "</td><td>" + fl + "</td></tr>";
+      }).join("");
+    }
+
+    $("#btn-clear-ledger").addEventListener("click", function () {
+      ledger = C.emptyLedger();
+      C.saveLedger(storage, ledger);
+      renderLedger();
+      renderStats();
+      setMsg("#ledger-msg", "账本已清空。", "ok");
+    });
+
+    function renderStats() {
+      var agg = C.aggregate(ledger);
+      $("#chart-box").innerHTML = C.renderProgressSvg(ledger);
+      $("#kpis").innerHTML = [
+        [agg.attempts, "闯关结算次数"],
+        [agg.passed, "通过关卡"],
+        [agg.passRate + "%", "通过率"],
+        [agg.failures, "沉淀的错因记录"],
+        [agg.overcome, "先失败后攻克"],
+        [agg.clearedTopics, "三关全通的知识点"]
+      ].map(function (k) { return '<div class="kpi"><b>' + esc(k[0]) + "</b><span>" + esc(k[1]) + "</span></div>"; }).join("");
+      $("#md-preview").textContent = C.exportMarkdown(ledger, current);
+    }
+
+    function downloadText(filename, text) {
+      var blob = new Blob([text], { type: "text/markdown;charset=utf-8" });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(function () { URL.revokeObjectURL(url); a.remove(); }, 0);
+    }
+
+    $("#btn-export-md").addEventListener("click", function () {
+      var d = new Date();
+      var day = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+      downloadText("learn-by-using-quests-" + day + ".md", C.exportMarkdown(ledger, current));
+      setMsg("#export-msg", "已导出 Markdown 战果。", "ok");
+    });
+
+    $("#btn-copy-md").addEventListener("click", function () {
+      var text = C.exportMarkdown(ledger, current);
+      var done = function () { setMsg("#export-msg", "已复制 Markdown 到剪贴板。", "ok"); };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(done, function () { setMsg("#export-msg", "复制失败，请直接从下方预览中手动复制。", "error"); });
+      } else {
+        setMsg("#export-msg", "当前浏览器不支持自动复制，请从下方预览中手动复制。", "error");
+      }
+    });
+
+    $("#btn-generate").addEventListener("click", generate);
+    $("#input-topic").addEventListener("keydown", function (e) { if (e.key === "Enter") generate(); });
+
+    if (ledger.recovered) setMsg("#ledger-msg", "检测到本地账本数据损坏，已自动恢复为可用状态（保留其中完好的记录）。", "error");
+    renderLedger();
+    renderStats();
+  })();
+  </script>
+</body>
+</html>
