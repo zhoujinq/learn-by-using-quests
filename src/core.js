@@ -1,7 +1,7 @@
 (function (root) {
   "use strict";
 
-  var VERSION = "0.1.0";
+  var VERSION = "0.1.1";
   var STORAGE_KEY = "lbuq.ledger.v1";
   var MIN_FAILURE_CHARS = 4;
   var MIN_TOPIC_CHARS = 2;
@@ -554,7 +554,8 @@
     var entries = (ledger && ledger.entries) || [];
     var byStage = {};
     STAGE_IDS.forEach(function (s) { byStage[s] = { passed: 0, failed: 0 }; });
-    var topics = {};
+    // Null prototype: a topic literally named "__proto__" or "constructor" must not hit Object.prototype.
+    var topics = Object.create(null);
     var topicOrder = [];
     var passed = 0, failed = 0, failures = 0, overcome = 0;
     entries.forEach(function (e) {

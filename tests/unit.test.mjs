@@ -39,12 +39,12 @@ test("paired link to learn-not-hoard exists (top + bottom)", () => {
   assert.match(html, /id="pair-link-bottom" href="https:\/\/github\.com\/zhoujinq\/learn-not-hoard"/);
 });
 
-test("version metadata: package.json 0.1.0, CHANGELOG and README mention v0.1.0", () => {
+test("version metadata: package.json 0.1.1, CHANGELOG and README mention v0.1.1", () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
-  assert.equal(pkg.version, "0.1.0");
-  assert.equal(C.VERSION, "0.1.0");
-  assert.match(fs.readFileSync(path.join(root, "CHANGELOG.md"), "utf8"), /\[0\.1\.0\]/);
-  assert.match(fs.readFileSync(path.join(root, "README.md"), "utf8"), /v0\.1\.0/);
+  assert.equal(pkg.version, "0.1.1");
+  assert.equal(C.VERSION, "0.1.1");
+  assert.match(fs.readFileSync(path.join(root, "CHANGELOG.md"), "utf8"), /\[0\.1\.1\]/);
+  assert.match(fs.readFileSync(path.join(root, "README.md"), "utf8"), /v0\.1\.1/);
 });
 
 test("4 built-in examples across different domains", () => {
@@ -296,4 +296,61 @@ test("SKILL.md defines situational questioner + strict examiner guardrails", () 
   assert.match(s, /失败后果/);
   assert.match(s, /learn-not-hoard/);
   assert.match(s, /不给过关|不予过关|不能过关/);
+});
+
+test("storage stats: topic names that match Object.prototype keys do not crash aggregate or export", () => {
+  for (const topic of ["__proto__", "constructor", "toString", "hasOwnProperty", "valueOf"]) {
+    const L = C.parseLedger(JSON.stringify({ version: 1, entries: [
+      { id: "a", topic, stage: "L1", status: "passed", failures: [], at: "2026-12-22T00:00:00Z" },
+      { id: "b", topic, stage: "L2", status: "failed", failures: [{ consequence: "看到报错", cause: "条件写反了" }], at: "2026-12-22T00:01:00Z" }
+    ] }));
+    assert.equal(L.entries.length, 2, topic);
+    const agg = C.aggregate(L);
+    assert.equal(agg.attempts, 2, topic);
+    assert.equal(agg.topics.length, 1, topic);
+    assert.equal(agg.topics[0].topic, topic);
+    assert.equal(agg.topics[0].passed, 1);
+    assert.equal(agg.topics[0].failed, 1);
+    assert.match(C.renderProgressSvg(L), /<svg/);
+    assert.match(C.exportMarkdown(L, null, "2026-12-22T12:00:00"), /闯关结算次数：2/);
+  }
+  const mixed = C.parseLedger(JSON.stringify({ version: 1, entries: [
+    { id: "a", topic: "constructor", stage: "L1", status: "passed", failures: [], at: "2026-12-22T00:00:00Z" },
+    { id: "b", topic: "SQL 索引优化", stage: "L1", status: "passed", failures: [], at: "2026-12-22T00:00:00Z" }
+  ] }));
+  assert.deepEqual(plain(C.aggregate(mixed).topics.map((t) => t.topic)), ["constructor", "SQL 索引优化"]);
+});
+
+test("boundary: generated quests reset is independent of ledger; partial checks never pass", () => {
+  const g = C.generateQuests({ topic: "constructor", level: "debug", duration: 15 });
+  assert.equal(g.ok, true);
+  assert.equal(g.topic, "constructor");
+  const q = g.quests[0];
+  assert.equal(C.evaluateStage(q, q.checks.map((_, i) => i === 0)).pass, false);
+  assert.equal(C.evaluateStage(q, []).pass, false);
+  assert.equal(C.evaluateStage(q, q.checks.map(() => true)).pass, true);
+  assert.equal(C.evaluateStage({ checks: [] }, []).pass, false);
+  assert.equal(C.recordStage(C.emptyLedger(), { outcome: "pass", quest: q, checked: [true], topic: g.topic }).ok, false);
+});
+
+test("UI hardening: checkbox updates in place, failure labels are associated, long text can wrap, clear asks first", () => {
+  const ui = html.match(/<script id="ui-logic">([\s\S]*?)<\/script>/)[1];
+  const start = ui.indexOf('$("#gate-cards").addEventListener("change"');
+  const change = ui.slice(start, ui.indexOf('$("#gate-cards").addEventListener("click"', start));
+  assert.match(change, /refreshGateProgress\(i\)/);
+  assert.doesNotMatch(change, /renderGates\(\)/);
+  assert.match(html, /for="f-consequence-' \+ i \+ '"/);
+  assert.match(html, /id="f-consequence-' \+ i \+ '"/);
+  assert.match(html, /for="f-cause-' \+ i \+ '"/);
+  assert.match(html, /id="f-cause-' \+ i \+ '"/);
+  assert.match(html, /overflow-wrap:\s*anywhere/);
+  assert.match(ui, /window\.confirm\(/);
+  assert.match(ui, /function persistLedger\(/);
+  assert.match(ui, /本地存储写入失败/);
+});
+
+test("built index.html matches src/template.html with src/core.js inlined", () => {
+  const tpl = fs.readFileSync(path.join(root, "src/template.html"), "utf8");
+  const core = fs.readFileSync(path.join(root, "src/core.js"), "utf8");
+  assert.equal(html, tpl.replace("/*__CORE__*/", () => core.trim()));
 });

@@ -31,6 +31,7 @@ const origin = new URL(baseUrl).origin;
 
 const VIEWPORTS = [
   { name: "desktop", viewport: { width: 1280, height: 900 } },
+  { name: "desktop-1440", viewport: { width: 1440, height: 900 } },
   { name: "mobile", viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 }
 ];
 
@@ -43,7 +44,12 @@ async function runViewport(vp) {
   const page = await context.newPage();
   page.on("console", (m) => { if (m.type() === "error") consoleErrors.push(m.text()); });
   page.on("pageerror", (e) => pageErrors.push(String(e)));
-  page.on("dialog", (d) => d.dismiss().catch(() => {}));
+  let dialogAction = "dismiss";
+  const dialogs = [];
+  page.on("dialog", (d) => {
+    dialogs.push(d.message());
+    (dialogAction === "accept" ? d.accept() : d.dismiss()).catch(() => {});
+  });
   page.on("response", (r) => { if (r.status() >= 400) badResponses.push(r.status() + " " + r.url()); });
   page.on("requestfailed", (r) => badResponses.push("FAILED " + r.url()));
   page.on("request", (r) => {
@@ -198,6 +204,112 @@ async function runViewport(vp) {
   check("paired links to learn-not-hoard", async () => {
     assert.match(await page.getAttribute("#pair-link-top", "href"), /learn-not-hoard/);
     assert.match(await page.getAttribute("#pair-link-bottom", "href"), /learn-not-hoard/);
+  });
+
+  check("keyboard: Space toggles a check and focus stays on that checkbox", async () => {
+    await page.evaluate(() => localStorage.clear());
+    await page.reload({ waitUntil: "networkidle" });
+    await page.click("#example-chips .chip");
+    const box = page.locator('.gate[data-idx="0"] input[type="checkbox"]').first();
+    await box.focus();
+    await page.keyboard.press("Space");
+    const active = await page.evaluate(() => {
+      const a = document.activeElement;
+      return { tag: a.tagName, type: a.getAttribute("type"), stage: a.getAttribute("data-stage-idx"), check: a.getAttribute("data-check-idx"), checked: a.checked };
+    });
+    assert.equal(active.tag, "INPUT");
+    assert.equal(active.type, "checkbox");
+    assert.equal(active.stage, "0");
+    assert.equal(active.check, "0");
+    assert.equal(active.checked, true);
+    assert.match(await txt('.gate[data-idx="0"] .stage-status'), /已勾 1/);
+    await page.keyboard.press("Space");
+    assert.equal(await page.evaluate(() => document.activeElement.getAttribute("data-check-idx")), "0");
+    assert.equal(await page.locator('.gate[data-idx="0"] input[type="checkbox"]').first().isChecked(), false);
+  });
+
+  check("failure draft stays open when a check is toggled; labels point at inputs", async () => {
+    await page.click('.gate[data-idx="0"] .btn-fail');
+    await page.fill('.fail-form[data-idx="0"] .f-consequence', "草稿后果还在");
+    await page.fill('.fail-form[data-idx="0"] .f-cause', "草稿错因还在");
+    await page.locator('.gate[data-idx="0"] input[type="checkbox"]').first().check();
+    assert.equal(await page.evaluate(() => document.querySelector('.fail-form[data-idx="0"]').classList.contains("open")), true);
+    assert.equal(await page.inputValue('.fail-form[data-idx="0"] .f-consequence'), "草稿后果还在");
+    assert.equal(await page.inputValue('.fail-form[data-idx="0"] .f-cause'), "草稿错因还在");
+    const linked = await page.evaluate(() => [...document.querySelectorAll(".fail-form label")].every((l) => l.control && l.control.tagName === "TEXTAREA"));
+    assert.equal(linked, true);
+    await page.click('.fail-form[data-idx="0"] .btn-cancel-fail');
+  });
+
+  check("ledger topic named constructor survives reload and still draws the chart", async () => {
+    await page.evaluate(() => localStorage.clear());
+    await page.reload({ waitUntil: "networkidle" });
+    await page.fill("#input-topic", "constructor");
+    await page.click("#btn-generate");
+    const boxes = page.locator('.gate[data-idx="0"] input[type="checkbox"]');
+    const n = await boxes.count();
+    for (let j = 0; j < n; j++) await boxes.nth(j).check();
+    await page.click('.gate[data-idx="0"] .btn-pass');
+    assert.equal(await page.locator("#chart-box svg").count(), 1);
+    await page.reload({ waitUntil: "networkidle" });
+    assert.match(await txt("#ledger-body"), /constructor/);
+    assert.equal(await page.locator("#chart-box svg").count(), 1);
+    assert.equal(pageErrors.length, 0, pageErrors.join(" | "));
+  });
+
+  check("regenerate resets current run to L1 open and later stages locked", async () => {
+    await page.fill("#input-topic", "constructor");
+    await page.click("#btn-generate");
+    const boxes = page.locator('.gate[data-idx="0"] input[type="checkbox"]');
+    const n = await boxes.count();
+    for (let j = 0; j < n; j++) await boxes.nth(j).check();
+    await page.click('.gate[data-idx="0"] .btn-pass');
+    assert.equal(await status(0), "pass");
+    await page.click("#btn-generate");
+    assert.equal(await status(0), "open");
+    assert.equal(await status(1), "locked");
+    assert.equal(await status(2), "locked");
+    assert.match(await txt("#ledger-body"), /constructor/);
+  });
+
+  check("long unbroken topic does not widen the page", async () => {
+    await page.fill("#input-topic", "A".repeat(60));
+    await page.click("#btn-generate");
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    assert.ok(overflow <= 1, "overflow " + overflow);
+    await page.fill("#input-topic", "<".repeat(2) + "img src=x onerror=alert(1)>" + "B".repeat(20));
+    await page.click("#btn-generate");
+    assert.equal(await page.locator("#quest-cards img").count(), 0);
+    const overflow2 = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    assert.ok(overflow2 <= 1, "overflow " + overflow2);
+  });
+
+  check("storage write failure is announced", async () => {
+    await page.evaluate(() => {
+      Storage.prototype.setItem = function () { throw new DOMException("quota", "QuotaExceededError"); };
+    });
+    const boxes = page.locator('.gate[data-idx="0"] input[type="checkbox"]');
+    const n = await boxes.count();
+    for (let j = 0; j < n; j++) await boxes.nth(j).check();
+    await page.click('.gate[data-idx="0"] .btn-pass');
+    assert.match(await txt("#ledger-msg"), /本地存储写入失败/);
+    await page.reload({ waitUntil: "networkidle" });
+  });
+
+  check("clear ledger asks for confirmation and cancel keeps records", async () => {
+    await page.evaluate(() => localStorage.setItem("lbuq.ledger.v1", JSON.stringify({ version: 1, entries: [
+      { id: "a", topic: "HTTP 缓存头", stage: "L1", stageName: "L1", status: "passed", failures: [], at: "2026-12-22T01:00:00.000Z" }
+    ] })));
+    await page.reload({ waitUntil: "networkidle" });
+    assert.equal(await page.locator("#ledger-body tr").count(), 1);
+    dialogAction = "dismiss";
+    await page.click("#btn-clear-ledger");
+    assert.ok(dialogs.some((m) => /清空/.test(m)));
+    assert.match(await txt("#ledger-body"), /HTTP 缓存头/);
+    dialogAction = "accept";
+    await page.click("#btn-clear-ledger");
+    assert.match(await txt("#ledger-body"), /暂无记录/);
+    dialogAction = "dismiss";
   });
 
   const failures = [];

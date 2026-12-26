@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>用以促学 · 情境化任务生成器与闯关工作台 v0.1.0</title>
+  <title>用以促学 · 情境化任务生成器与闯关工作台 v0.1.1</title>
   <meta name="description" content="把正在学的知识点变成 3 个必须用到它才能过关、做错会看到真实后果的递进情境任务。" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23f5f3ef'/%3E%3Cpath d='M7 22l5-6 4 3 8-10' fill='none' stroke='%232f5d45' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='24' cy='9' r='2.5' fill='%23b8895a'/%3E%3C/svg%3E" />
   <style>
@@ -120,6 +120,11 @@
     pre.md { background: #2b2a27; color: #f5f3ef; padding: 12px; border-radius: 8px; font-family: var(--font-mono); font-size: 12px; white-space: pre-wrap; word-break: break-word; max-height: 320px; overflow: auto; }
     footer { color: var(--ink-muted); font-size: 13px; border-top: 1px solid var(--border); padding-top: 16px; }
     .table-scroll { overflow-x: auto; }
+    .quest-meta, article.quest, article.quest h3, .block p, .block li, .gate-list, .failure-log,
+    .ledger-table td, .ledger-table th, pre.md, .msg, .kpi span, .chip {
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
     @media (max-width: 860px) {
       .form-grid, .quest-grid, .stats { grid-template-columns: minmax(0, 1fr); }
       h1 { font-size: 26px; }
@@ -131,7 +136,7 @@
 <body>
   <div class="wrap">
     <header class="hero">
-      <div class="eyebrow">Learn by Using · Quests · v0.1.0</div>
+      <div class="eyebrow">Learn by Using · Quests · v0.1.1</div>
       <h1>用以促学：情境化任务生成器与闯关工作台</h1>
       <p class="lead">把「正在学的知识点」变成 3 个递进的真实情境任务：<strong>不用到这个知识就过不了关，做错会看到真实的失败后果</strong>，并且只能靠客观勾选的验收项过关。不做换皮刷题。</p>
       <a class="pair-link" id="pair-link-top" href="https://zhoujinq.github.io/learn-not-hoard/" target="_blank" rel="noopener">配对方法 ← 反囤积学习工作台 learn-not-hoard：那边管住「只囤资料不动手」，这边负责「设计必须动手才能过关的情境」</a>
@@ -209,7 +214,7 @@
     </section>
 
     <footer>
-      learn-by-using-quests v0.1.0 · 零外部依赖，数据只保存在本机浏览器 localStorage · 所有示例均为虚构情境 ·
+      learn-by-using-quests v0.1.1 · 零外部依赖，数据只保存在本机浏览器 localStorage · 所有示例均为虚构情境 ·
       <a href="https://zhoujinq.github.io/learn-not-hoard/" target="_blank" rel="noopener">learn-not-hoard 在线工作台</a>
     </footer>
   </div>
@@ -218,7 +223,7 @@
 (function (root) {
   "use strict";
 
-  var VERSION = "0.1.0";
+  var VERSION = "0.1.1";
   var STORAGE_KEY = "lbuq.ledger.v1";
   var MIN_FAILURE_CHARS = 4;
   var MIN_TOPIC_CHARS = 2;
@@ -771,7 +776,8 @@
     var entries = (ledger && ledger.entries) || [];
     var byStage = {};
     STAGE_IDS.forEach(function (s) { byStage[s] = { passed: 0, failed: 0 }; });
-    var topics = {};
+    // Null prototype: a topic literally named "__proto__" or "constructor" must not hit Object.prototype.
+    var topics = Object.create(null);
     var topicOrder = [];
     var passed = 0, failed = 0, failures = 0, overcome = 0;
     entries.forEach(function (e) {
@@ -921,7 +927,9 @@
     var $ = function (sel) { return document.querySelector(sel); };
 
     var storage = null;
+    var storagePersistent = true;
     try { storage = window.localStorage; } catch (e) { storage = null; }
+    if (!storage) storagePersistent = false;
     var memoryStore = { _m: {}, getItem: function (k) { return k in this._m ? this._m[k] : null; }, setItem: function (k, v) { this._m[k] = String(v); } };
     if (!storage) storage = memoryStore;
 
@@ -1025,8 +1033,8 @@
           "</div>" +
           '<div class="gate-msg msg" data-idx="' + i + '" role="status"></div>' +
           '<div class="fail-form" data-idx="' + i + '">' +
-          '<label>实际看到的失败后果（必填）</label><textarea class="f-consequence" placeholder="例如：EXPLAIN 仍显示 type=ALL，rows 约 50 万"></textarea>' +
-          '<label>错因定位（必填）</label><textarea class="f-cause" placeholder="例如：联合索引把 created_at 放在了 user_id 前面"></textarea>' +
+          '<label for="f-consequence-' + i + '">实际看到的失败后果（必填）</label><textarea id="f-consequence-' + i + '" class="f-consequence" placeholder="例如：EXPLAIN 仍显示 type=ALL，rows 约 50 万"></textarea>' +
+          '<label for="f-cause-' + i + '">错因定位（必填）</label><textarea id="f-cause-' + i + '" class="f-cause" placeholder="例如：联合索引把 created_at 放在了 user_id 前面"></textarea>' +
           '<div class="actions"><button class="btn small btn-save-fail" type="button" data-idx="' + i + '">保存失败记录</button>' +
           '<button class="btn small secondary btn-cancel-fail" type="button" data-idx="' + i + '">取消</button></div>' +
           '<div class="fail-msg msg" role="status"></div>' +
@@ -1044,8 +1052,25 @@
       if (!t.matches('input[type="checkbox"][data-stage-idx]')) return;
       var i = Number(t.dataset.stageIdx), j = Number(t.dataset.checkIdx);
       run[i].checked[j] = t.checked;
-      renderGates();
+      // Update this gate in place so keyboard focus and an open failure draft are kept.
+      refreshGateProgress(i);
     });
+
+    function refreshGateProgress(i) {
+      if (!current || !run[i]) return;
+      var q = current.quests[i];
+      var st = run[i];
+      var unlocked = i === 0 || run[i - 1].passed;
+      var ev = C.evaluateStage(q, st.checked);
+      var gate = document.querySelector('.gate[data-idx="' + i + '"]');
+      if (!gate) return;
+      var statusEl = gate.querySelector(".stage-status");
+      if (statusEl && !st.passed && unlocked) {
+        statusEl.textContent = "进行中 · 已勾 " + ev.checked + " / " + ev.total;
+      }
+      var passBtn = gate.querySelector(".btn-pass");
+      if (passBtn) passBtn.disabled = !(unlocked && !st.passed && ev.pass);
+    }
 
     $("#gate-cards").addEventListener("click", function (e) {
       var b = e.target.closest("button");
@@ -1056,7 +1081,7 @@
         var res = C.recordStage(ledger, { outcome: "pass", quest: q, checked: run[i].checked, topic: current.topic, failures: run[i].failures });
         if (!res.ok) { gateMsg(i, res.errors.join("；"), "error"); return; }
         ledger = res.ledger;
-        C.saveLedger(storage, ledger);
+        persistLedger();
         run[i].passed = true;
         renderGates();
         renderLedger();
@@ -1074,7 +1099,7 @@
         var fm = f.querySelector(".fail-msg");
         if (!r2.ok) { fm.textContent = r2.errors.join("；"); fm.className = "fail-msg msg error"; return; }
         ledger = r2.ledger;
-        C.saveLedger(storage, ledger);
+        persistLedger();
         run[i].failures.push(r2.entry.failures[0]);
         renderGates();
         renderLedger();
@@ -1090,6 +1115,14 @@
       return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + " " + p(d.getHours()) + ":" + p(d.getMinutes());
     }
 
+    function persistLedger() {
+      var ok = C.saveLedger(storage, ledger);
+      if (!ok || !storagePersistent) {
+        setMsg("#ledger-msg", "本地存储写入失败，本次记录只保留在当前页面，刷新后会丢失。", "error");
+      }
+      return ok;
+    }
+
     function renderLedger() {
       var body = $("#ledger-body");
       if (!ledger.entries.length) { body.innerHTML = '<tr><td colspan="5">暂无记录</td></tr>'; return; }
@@ -1101,11 +1134,15 @@
     }
 
     $("#btn-clear-ledger").addEventListener("click", function () {
+      if (ledger.entries.length && !window.confirm("确定清空已攻克能力账本？此操作不能撤销。")) {
+        setMsg("#ledger-msg", "已取消清空，账本保持不变。", "ok");
+        return;
+      }
       ledger = C.emptyLedger();
-      C.saveLedger(storage, ledger);
+      var clearedSaved = persistLedger();
       renderLedger();
       renderStats();
-      setMsg("#ledger-msg", "账本已清空。", "ok");
+      if (clearedSaved && storagePersistent) setMsg("#ledger-msg", "账本已清空。", "ok");
     });
 
     function renderStats() {
