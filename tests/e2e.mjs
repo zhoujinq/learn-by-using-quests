@@ -296,6 +296,55 @@ async function runViewport(vp) {
     await page.reload({ waitUntil: "networkidle" });
   });
 
+  check("failure then pass does not double-count failures in KPIs", async () => {
+    await page.evaluate(() => localStorage.clear());
+    await page.reload({ waitUntil: "networkidle" });
+    await page.click('#example-chips .chip[data-topic="SQL 索引优化"]');
+    await page.click('.gate[data-idx="0"] .btn-fail');
+    await page.fill('.fail-form[data-idx="0"] .f-consequence', "EXPLAIN 仍显示 type=ALL 全表扫描");
+    await page.fill('.fail-form[data-idx="0"] .f-cause', "联合索引列顺序放反了");
+    await page.click('.fail-form[data-idx="0"] .btn-save-fail');
+    const boxes = page.locator('.gate[data-idx="0"] input[type="checkbox"]');
+    const n = await boxes.count();
+    for (let j = 0; j < n; j++) await boxes.nth(j).check();
+    await page.click('.gate[data-idx="0"] .btn-pass');
+    const failKpi = await page.evaluate(() => {
+      const kpis = [...document.querySelectorAll("#kpis .kpi")];
+      const target = kpis.find((el) => el.textContent.includes("沉淀的错因记录"));
+      return target ? target.querySelector("b").textContent.trim() : null;
+    });
+    assert.equal(failKpi, "1");
+  });
+
+  check("canceling fail form clears stale validation error; storage error clears after next successful save", async () => {
+    await page.click('.gate[data-idx="1"] .btn-fail');
+    await page.click('.fail-form[data-idx="1"] .btn-save-fail');
+    assert.match(await txt('.fail-form[data-idx="1"] .fail-msg'), /失败后果/);
+    await page.click('.fail-form[data-idx="1"] .btn-cancel-fail');
+    await page.click('.gate[data-idx="1"] .btn-fail');
+    assert.equal(await txt('.fail-form[data-idx="1"] .fail-msg'), "");
+    await page.click('.fail-form[data-idx="1"] .btn-cancel-fail');
+
+    await page.evaluate(() => {
+      window.__origSetItem = Storage.prototype.setItem;
+      Storage.prototype.setItem = function () { throw new DOMException("quota", "QuotaExceededError"); };
+    });
+    const boxes1 = page.locator('.gate[data-idx="1"] input[type="checkbox"]');
+    const n1 = await boxes1.count();
+    for (let j = 0; j < n1; j++) await boxes1.nth(j).check();
+    await page.click('.gate[data-idx="1"] .btn-pass');
+    assert.match(await txt("#ledger-msg"), /本地存储写入失败/);
+
+    await page.evaluate(() => {
+      Storage.prototype.setItem = window.__origSetItem;
+    });
+    const boxes2 = page.locator('.gate[data-idx="2"] input[type="checkbox"]');
+    const n2 = await boxes2.count();
+    for (let j = 0; j < n2; j++) await boxes2.nth(j).check();
+    await page.click('.gate[data-idx="2"] .btn-pass');
+    assert.equal(await txt("#ledger-msg"), "");
+  });
+
   check("clear ledger asks for confirmation and cancel keeps records", async () => {
     await page.evaluate(() => localStorage.setItem("lbuq.ledger.v1", JSON.stringify({ version: 1, entries: [
       { id: "a", topic: "HTTP 缓存头", stage: "L1", stageName: "L1", status: "passed", failures: [], at: "2026-12-22T01:00:00.000Z" }

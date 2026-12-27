@@ -354,3 +354,109 @@ test("built index.html matches src/template.html with src/core.js inlined", () =
   const core = fs.readFileSync(path.join(root, "src/core.js"), "utf8");
   assert.equal(html, tpl.replace("/*__CORE__*/", () => core.trim()));
 });
+
+test("aggregate: carried failure notes on a passed entry are not double-counted", () => {
+  const g = C.generateQuests({ topic: "SQL 索引优化", level: "copy", duration: 30 });
+  let L = C.emptyLedger();
+  const f1 = C.recordStage(L, { outcome: "fail", quest: g.quests[0], failure: { consequence: "EXPLAIN 仍是全表扫描", cause: "索引列顺序放反了" }, topic: g.topic, at: "2026-12-22T10:00:00.000Z" });
+  L = f1.ledger;
+  const p1 = C.recordStage(L, { outcome: "pass", quest: g.quests[0], checked: g.quests[0].checks.map(() => true), topic: g.topic, failures: f1.entry.failures, at: "2026-12-22T10:15:00.000Z" });
+  L = p1.ledger;
+  let agg = C.aggregate(L);
+  assert.equal(agg.failures, 1);
+  assert.equal(agg.topics[0].failures, 1);
+  assert.equal(agg.overcome, 1);
+
+  const f2 = C.recordStage(L, { outcome: "fail", quest: g.quests[1], failure: { consequence: "排序触发 Using filesort", cause: "范围条件截断了后续索引列" }, topic: g.topic, at: "2026-12-22T10:20:00.000Z" });
+  L = f2.ledger;
+  const f3 = C.recordStage(L, { outcome: "fail", quest: g.quests[1], failure: { consequence: "依然触发回表扫描", cause: "未把查询列放进覆盖索引" }, topic: g.topic, at: "2026-12-22T10:25:00.000Z" });
+  L = f3.ledger;
+  const p2 = C.recordStage(L, { outcome: "pass", quest: g.quests[1], checked: g.quests[1].checks.map(() => true), topic: g.topic, failures: [f2.entry.failures[0], f3.entry.failures[0]], at: "2026-12-22T10:40:00.000Z" });
+  L = p2.ledger;
+  agg = C.aggregate(L);
+  assert.equal(agg.failures, 3);
+  assert.equal(agg.topics[0].failures, 3);
+  assert.equal(agg.overcome, 2);
+
+  // Standalone passed entry carrying a failure without a separate failed entry still counts once.
+  const standalone = C.recordStage(C.emptyLedger(), {
+    outcome: "pass",
+    quest: g.quests[0],
+    checked: g.quests[0].checks.map(() => true),
+    topic: "__proto__",
+    failures: [{ consequence: "首次尝试超时失败", cause: "缺少必要前置索引", at: "2026-12-22T11:00:00.000Z" }],
+    at: "2026-12-22T11:05:00.000Z"
+  });
+  const aggStandalone = C.aggregate(standalone.ledger);
+  assert.equal(aggStandalone.failures, 1);
+  assert.equal(aggStandalone.overcome, 1);
+});
+
+test("Module A: stage minutes always sum to selected duration across every level and duration", () => {
+  for (const level of LEVELS) {
+    for (const duration of DUR) {
+      const r = C.generateQuests({ topic: "SQL 索引优化", level, duration });
+      assert.equal(r.ok, true);
+      const mins = r.quests.map((q) => q.minutes);
+      assert.equal(mins.reduce((a, b) => a + b, 0), duration, level + "/" + duration + " got " + JSON.stringify(mins));
+      assert.ok(mins.every((m) => m >= 5));
+      assert.ok(mins[0] <= mins[1] && mins[1] <= mins[2], "non-decreasing minutes: " + JSON.stringify(mins));
+    }
+  }
+});
+
+test("ledger hardening: blank topics, non-string stageName, aliased failures, and invalid export date are handled safely", () => {
+  const parsed = C.parseLedger(JSON.stringify({
+    version: 1,
+    entries: [
+      { id: "a", topic: "   ", stage: "L1", status: "passed", failures: [], at: "2026-12-22T00:00:00Z" },
+      { id: "b", topic: "  SQL 索引优化  ", stage: "L2", stageName: { bad: true }, status: "failed", failures: [null, { consequence: "缺少字段" }, { consequence: "全表扫描超时", cause: "未建联合索引", at: "2026-12-22T00:00:00Z" }], at: "2026-12-22T00:00:00Z" }
+    ]
+  }));
+  assert.equal(parsed.recovered, true);
+  assert.equal(parsed.entries.length, 1);
+  assert.equal(parsed.entries[0].topic, "SQL 索引优化");
+  assert.equal(parsed.entries[0].stageName, "边界踩坑");
+  assert.equal(parsed.entries[0].failures.length, 1);
+
+  const onlyCorruptFailures = C.parseLedger(JSON.stringify({
+    version: 1,
+    entries: [
+      { id: "c", topic: "HTTP 缓存头", stage: "L1", stageName: "最小闭环", status: "failed", failures: [null, { consequence: "有效后果说明", cause: "有效错因说明", at: "2026-12-22T00:00:00Z" }], at: "2026-12-22T00:00:00Z" }
+    ]
+  }));
+  assert.equal(onlyCorruptFailures.recovered, true);
+  assert.equal(onlyCorruptFailures.entries[0].failures.length, 1);
+
+  const q = C.generateQuests({ topic: "SQL 索引优化", level: "copy", duration: 30 }).quests[0];
+  const blankRes = C.recordStage(C.emptyLedger(), { outcome: "pass", quest: q, checked: q.checks.map(() => true), topic: "   " });
+  assert.equal(blankRes.ok, false);
+  assert.equal(blankRes.ledger.entries.length, 0);
+
+  const srcFailure = { consequence: "原后果内容", cause: "原错因内容", at: "2026-12-22T00:00:00Z" };
+  const passRes = C.recordStage(C.emptyLedger(), {
+    outcome: "pass",
+    quest: q,
+    checked: q.checks.map(() => true),
+    topic: "SQL 索引优化",
+    failures: [srcFailure, null, { consequence: 123 }]
+  });
+  assert.equal(passRes.ok, true);
+  assert.equal(passRes.entry.failures.length, 1);
+  srcFailure.cause = "外部篡改";
+  assert.equal(passRes.entry.failures[0].cause, "原错因内容");
+
+  const md = C.exportMarkdown(C.emptyLedger(), null, "not-a-valid-date");
+  assert.doesNotMatch(md, /NaN/);
+  assert.match(md, /^# 用以促学 · 闯关战果（\d{4}-\d{2}-\d{2}）/);
+});
+
+test("UI hardening: storage notice clears on next successful save and fail-form cancel resets error", () => {
+  const ui = html.match(/<script id="ui-logic">([\s\S]*?)<\/script>/)[1];
+  const pStart = ui.indexOf("function persistLedger(");
+  const pBody = ui.slice(pStart, ui.indexOf("function renderLedger(", pStart));
+  assert.match(pBody, /setMsg\("#ledger-msg",\s*""/);
+  const cStart = ui.indexOf('b.classList.contains("btn-cancel-fail")');
+  const cBody = ui.slice(cStart, ui.indexOf('b.classList.contains("btn-save-fail")', cStart));
+  assert.match(cBody, /\.fail-msg/);
+});

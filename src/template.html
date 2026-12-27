@@ -394,7 +394,10 @@
         form.classList.add("open");
         form.querySelector(".f-consequence").focus();
       } else if (b.classList.contains("btn-cancel-fail")) {
-        document.querySelector('.fail-form[data-idx="' + i + '"]').classList.remove("open");
+        var cf = document.querySelector('.fail-form[data-idx="' + i + '"]');
+        cf.classList.remove("open");
+        var cfm = cf.querySelector(".fail-msg");
+        if (cfm) { cfm.textContent = ""; cfm.className = "fail-msg msg"; }
       } else if (b.classList.contains("btn-save-fail")) {
         var f = document.querySelector('.fail-form[data-idx="' + i + '"]');
         var failure = { consequence: f.querySelector(".f-consequence").value, cause: f.querySelector(".f-cause").value };
@@ -422,6 +425,8 @@
       var ok = C.saveLedger(storage, ledger);
       if (!ok || !storagePersistent) {
         setMsg("#ledger-msg", "本地存储写入失败，本次记录只保留在当前页面，刷新后会丢失。", "error");
+      } else {
+        setMsg("#ledger-msg", "", "");
       }
       return ok;
     }
