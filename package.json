@@ -1,12 +1,12 @@
 {
   "name": "learn-by-using-quests",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "情境化「用以促学」任务生成器与闯关工作台：把知识点变成必须用到它才能过关、做错会看到真实后果的递进实践情境。",
   "private": true,
   "type": "module",
   "license": "MIT",
   "scripts": {
-    "test": "node --test tests/unit.test.mjs",
+    "test": "node --test tests/unit.test.mjs tests/round48.test.mjs",
     "test:e2e": "node tests/e2e.mjs",
     "build": "node scripts/build.mjs"
   }

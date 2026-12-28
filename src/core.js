@@ -1,7 +1,7 @@
 (function (root) {
   "use strict";
 
-  var VERSION = "0.1.0";
+  var VERSION = "0.1.1";
   var STORAGE_KEY = "lbuq.ledger.v1";
   var MIN_FAILURE_CHARS = 4;
   var MIN_TOPIC_CHARS = 2;
@@ -345,6 +345,18 @@
     // Later stages get more time; debug-level learners shift time toward L3.
     var ratios = levelWeight === 2 ? [0.2, 0.3, 0.5] : levelWeight === 1 ? [0.25, 0.35, 0.4] : [0.3, 0.35, 0.35];
     var mins = ratios.map(function (r) { return Math.max(5, Math.round((d * r) / 5) * 5); });
+    var sum = mins[0] + mins[1] + mins[2];
+    while (sum > d) {
+      var trimmed = false;
+      for (var i = mins.length - 1; i >= 0 && sum > d; i--) {
+        if (mins[i] > 5) { mins[i] -= 5; sum -= 5; trimmed = true; }
+      }
+      if (!trimmed) break;
+    }
+    while (sum < d) {
+      mins[mins.length - 1] += 5;
+      sum += 5;
+    }
     return mins;
   }
 
@@ -437,9 +449,31 @@
     return { version: 1, entries: [], recovered: false };
   }
 
+  // Ids of records removed by "clear ledger". Kept as tombstones so that another
+  // tab still holding an older copy cannot write those records back.
+  function cleanRemoved(list) {
+    var out = [], seen = Object.create(null);
+    if (!Array.isArray(list)) return out;
+    list.forEach(function (id) {
+      if (typeof id === "string" && id && !seen[id]) { seen[id] = true; out.push(id); }
+    });
+    return out;
+  }
+
+  function withRemoved(ledger, removed) {
+    if (removed.length) ledger.removed = removed;
+    return ledger;
+  }
+
+  function sanitizeFailure(f) {
+    if (!f || typeof f !== "object" || typeof f.consequence !== "string" || typeof f.cause !== "string") return null;
+    return { consequence: norm(f.consequence), cause: norm(f.cause), at: typeof f.at === "string" ? f.at : "" };
+  }
+
   function isValidEntry(e) {
     return !!e && typeof e === "object" && typeof e.id === "string" && typeof e.topic === "string" &&
-      STAGE_IDS.indexOf(e.stage) !== -1 && (e.status === "passed" || e.status === "failed") &&
+      norm(e.topic).length > 0 && STAGE_IDS.indexOf(e.stage) !== -1 &&
+      (e.status === "passed" || e.status === "failed") &&
       Array.isArray(e.failures) && typeof e.at === "string";
   }
 
@@ -458,28 +492,75 @@
       bad2.recovered = true;
       return bad2;
     }
+    var droppedFailures = false;
     var good = data.entries.filter(isValidEntry).map(function (e) {
+      var cleanedFailures = [];
+      e.failures.forEach(function (f) {
+        var sf = sanitizeFailure(f);
+        if (sf) cleanedFailures.push(sf); else droppedFailures = true;
+      });
+      var stageName = typeof e.stageName === "string" && norm(e.stageName)
+        ? norm(e.stageName)
+        : ((findById(STAGES, e.stage) || {}).name || "");
       return {
         id: e.id,
-        topic: e.topic,
+        topic: norm(e.topic),
         stage: e.stage,
-        stageName: e.stageName || (findById(STAGES, e.stage) || {}).name || "",
+        stageName: stageName,
         title: typeof e.title === "string" ? e.title : "",
         level: typeof e.level === "string" ? e.level : "",
         levelLabel: typeof e.levelLabel === "string" ? e.levelLabel : "",
         status: e.status,
         checks: Array.isArray(e.checks) ? e.checks.filter(function (c) { return typeof c === "string"; }) : [],
-        failures: e.failures.filter(function (f) {
-          return f && typeof f === "object" && typeof f.consequence === "string" && typeof f.cause === "string";
-        }).map(function (f) { return { consequence: f.consequence, cause: f.cause, at: typeof f.at === "string" ? f.at : "" }; }),
+        failures: cleanedFailures,
         at: e.at
       };
     });
-    return { version: 1, entries: good, recovered: good.length !== data.entries.length };
+    var removed = cleanRemoved(data.removed);
+    var kept = removed.length ? good.filter(function (e) { return removed.indexOf(e.id) === -1; }) : good;
+    return withRemoved({ version: 1, entries: kept, recovered: good.length !== data.entries.length || droppedFailures }, removed);
   }
 
   function serializeLedger(ledger) {
-    return JSON.stringify({ version: 1, entries: (ledger && ledger.entries) || [] });
+    var out = { version: 1, entries: (ledger && ledger.entries) || [] };
+    var removed = cleanRemoved(ledger && ledger.removed);
+    if (removed.length) out.removed = removed;
+    return JSON.stringify(out);
+  }
+
+  // Union of two copies of the ledger by record id (this tab's copy and what is
+  // currently stored), ordered by record time. Tombstoned ids stay removed.
+  function mergeLedgers(mine, stored) {
+    var removed = cleanRemoved(((mine && mine.removed) || []).concat((stored && stored.removed) || []));
+    var gone = Object.create(null);
+    removed.forEach(function (id) { gone[id] = true; });
+    var seen = Object.create(null);
+    var list = [];
+    [mine, stored].forEach(function (src) {
+      var entries = src && Array.isArray(src.entries) ? src.entries : [];
+      entries.forEach(function (e) {
+        if (!e || typeof e.id !== "string" || seen[e.id] || gone[e.id]) return;
+        seen[e.id] = true;
+        list.push(e);
+      });
+    });
+    var decorated = list.map(function (e, i) { return { e: e, i: i, t: Date.parse(e.at) }; });
+    decorated.sort(function (a, b) {
+      if (isNaN(a.t) || isNaN(b.t) || a.t === b.t) return a.i - b.i;
+      return a.t - b.t;
+    });
+    return withRemoved({
+      version: 1,
+      entries: decorated.map(function (d) { return d.e; }),
+      recovered: !!((mine && mine.recovered) || (stored && stored.recovered))
+    }, removed);
+  }
+
+  // Clear every record known to this tab or currently stored, remembering their ids.
+  function clearLedger(mine, stored) {
+    var merged = mergeLedgers(mine, stored);
+    var removed = cleanRemoved((merged.removed || []).concat(merged.entries.map(function (e) { return e.id; })));
+    return withRemoved({ version: 1, entries: [], recovered: false }, removed);
   }
 
   function loadLedger(storage) {
@@ -514,8 +595,18 @@
     if (!quest || STAGE_IDS.indexOf(quest.stage) === -1) {
       return { ok: false, errors: ["无效的关卡"], ledger: base };
     }
+    var topic = norm(payload.topic);
+    if (!topic) {
+      return { ok: false, errors: ["请填写知识点"], ledger: base };
+    }
     var at = payload.at || new Date().toISOString();
-    var failures = Array.isArray(payload.failures) ? payload.failures.slice() : [];
+    var failures = [];
+    if (Array.isArray(payload.failures)) {
+      payload.failures.forEach(function (f) {
+        var sf = sanitizeFailure(f);
+        if (sf) failures.push(sf);
+      });
+    }
     var status;
     if (payload.outcome === "pass") {
       var ev = evaluateStage(quest, payload.checked);
@@ -533,7 +624,7 @@
     }
     var entry = {
       id: payload.id || makeId(Date.parse(at) || Date.now()),
-      topic: norm(payload.topic),
+      topic: topic,
       stage: quest.stage,
       stageName: quest.stageName || "",
       title: quest.title || "",
@@ -544,27 +635,64 @@
       failures: failures,
       at: at
     };
-    return { ok: true, errors: [], entry: entry, ledger: { version: 1, entries: base.entries.concat([entry]), recovered: !!base.recovered } };
+    return { ok: true, errors: [], entry: entry, ledger: withRemoved({ version: 1, entries: base.entries.concat([entry]), recovered: !!base.recovered }, cleanRemoved(base.removed)) };
   }
 
   // ---------------------------------------------------------------------
   // Module C: aggregation + SVG chart + Markdown export
   // ---------------------------------------------------------------------
+  function failureKey(topic, stage, f) {
+    return topic + "\0" + stage + "\0" + (f.at || "") + "\0" + (f.consequence || "") + "\0" + (f.cause || "");
+  }
+
   function aggregate(ledger) {
     var entries = (ledger && ledger.entries) || [];
     var byStage = {};
     STAGE_IDS.forEach(function (s) { byStage[s] = { passed: 0, failed: 0 }; });
-    var topics = {};
+    // Null prototype: a topic literally named "__proto__" or "constructor" must not hit Object.prototype.
+    var topics = Object.create(null);
     var topicOrder = [];
+    var failedCounts = Object.create(null);
     var passed = 0, failed = 0, failures = 0, overcome = 0;
+    function ensureTopic(name) {
+      if (!topics[name]) {
+        topics[name] = { topic: name, passed: 0, failed: 0, failures: 0, stagesPassed: {} };
+        topicOrder.push(name);
+      }
+      return topics[name];
+    }
     entries.forEach(function (e) {
-      if (e.status === "passed") { passed++; byStage[e.stage].passed++; } else { failed++; byStage[e.stage].failed++; }
-      failures += e.failures.length;
-      if (e.status === "passed" && e.failures.length > 0) overcome++;
-      if (!topics[e.topic]) { topics[e.topic] = { topic: e.topic, passed: 0, failed: 0, failures: 0, stagesPassed: {} }; topicOrder.push(e.topic); }
+      var t = ensureTopic(e.topic);
+      if (e.status === "passed") {
+        passed++;
+        byStage[e.stage].passed++;
+        t.passed++;
+        t.stagesPassed[e.stage] = true;
+        if (e.failures.length > 0) overcome++;
+      } else {
+        failed++;
+        byStage[e.stage].failed++;
+        t.failed++;
+        e.failures.forEach(function (f) {
+          var k = failureKey(e.topic, e.stage, f);
+          failedCounts[k] = (failedCounts[k] || 0) + 1;
+          failures++;
+          t.failures++;
+        });
+      }
+    });
+    entries.forEach(function (e) {
+      if (e.status !== "passed" || !e.failures.length) return;
       var t = topics[e.topic];
-      if (e.status === "passed") { t.passed++; t.stagesPassed[e.stage] = true; } else { t.failed++; }
-      t.failures += e.failures.length;
+      e.failures.forEach(function (f) {
+        var k = failureKey(e.topic, e.stage, f);
+        if (failedCounts[k] > 0) {
+          failedCounts[k]--;
+        } else {
+          failures++;
+          t.failures++;
+        }
+      });
     });
     var topicList = topicOrder.map(function (k) {
       var t = topics[k];
@@ -620,6 +748,21 @@
     return out.join("");
   }
 
+  // Ledger table shows local time; the export must agree. Timestamps carrying a
+  // zone (Z or +HH:MM) are converted to local time; values without a zone are
+  // already local wall time (or plain dates / free text) and are kept as written.
+  function formatLedgerTime(at) {
+    var s = String(at == null ? "" : at);
+    if (/(?:Z|[+-]\d{2}:?\d{2})\s*$/i.test(s)) {
+      var d = new Date(s.trim());
+      if (!isNaN(d.getTime())) {
+        var p = function (n) { return String(n).padStart(2, "0"); };
+        return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + " " + p(d.getHours()) + ":" + p(d.getMinutes());
+      }
+    }
+    return s.slice(0, 16).replace("T", " ");
+  }
+
   function mdSafe(s) {
     return norm(s).replace(/\|/g, "\\|").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   }
@@ -628,6 +771,7 @@
     var agg = aggregate(ledger);
     var entries = (ledger && ledger.entries) || [];
     var date = (now ? new Date(now) : new Date());
+    if (isNaN(date.getTime())) date = new Date();
     var day = date.getFullYear() + "-" + String(date.getMonth() + 1).padStart(2, "0") + "-" + String(date.getDate()).padStart(2, "0");
     var lines = [];
     lines.push("# 用以促学 · 闯关战果（" + day + "）");
@@ -658,7 +802,7 @@
       lines.push("|---|---|---|---|---|");
       entries.forEach(function (e) {
         var fl = e.failures.map(function (f) { return "后果：" + mdSafe(f.consequence) + "；错因：" + mdSafe(f.cause); }).join("<br>") || "—";
-        lines.push("| " + mdSafe(e.at.slice(0, 16).replace("T", " ")) + " | " + mdSafe(e.topic) + " | " + e.stage + " " + mdSafe(e.stageName) + " | " + (e.status === "passed" ? "PASS" : "FAILED") + " | " + fl + " |");
+        lines.push("| " + mdSafe(formatLedgerTime(e.at)) + " | " + mdSafe(e.topic) + " | " + e.stage + " " + mdSafe(e.stageName) + " | " + (e.status === "passed" ? "PASS" : "FAILED") + " | " + fl + " |");
       });
     }
     lines.push("");
@@ -688,6 +832,8 @@
     loadLedger: loadLedger,
     saveLedger: saveLedger,
     recordStage: recordStage,
+    mergeLedgers: mergeLedgers,
+    clearLedger: clearLedger,
     aggregate: aggregate,
     renderProgressSvg: renderProgressSvg,
     exportMarkdown: exportMarkdown
