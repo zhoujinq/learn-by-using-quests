@@ -449,6 +449,22 @@
     return { version: 1, entries: [], recovered: false };
   }
 
+  // Ids of records removed by "clear ledger". Kept as tombstones so that another
+  // tab still holding an older copy cannot write those records back.
+  function cleanRemoved(list) {
+    var out = [], seen = Object.create(null);
+    if (!Array.isArray(list)) return out;
+    list.forEach(function (id) {
+      if (typeof id === "string" && id && !seen[id]) { seen[id] = true; out.push(id); }
+    });
+    return out;
+  }
+
+  function withRemoved(ledger, removed) {
+    if (removed.length) ledger.removed = removed;
+    return ledger;
+  }
+
   function sanitizeFailure(f) {
     if (!f || typeof f !== "object" || typeof f.consequence !== "string" || typeof f.cause !== "string") return null;
     return { consequence: norm(f.consequence), cause: norm(f.cause), at: typeof f.at === "string" ? f.at : "" };
@@ -500,11 +516,51 @@
         at: e.at
       };
     });
-    return { version: 1, entries: good, recovered: good.length !== data.entries.length || droppedFailures };
+    var removed = cleanRemoved(data.removed);
+    var kept = removed.length ? good.filter(function (e) { return removed.indexOf(e.id) === -1; }) : good;
+    return withRemoved({ version: 1, entries: kept, recovered: good.length !== data.entries.length || droppedFailures }, removed);
   }
 
   function serializeLedger(ledger) {
-    return JSON.stringify({ version: 1, entries: (ledger && ledger.entries) || [] });
+    var out = { version: 1, entries: (ledger && ledger.entries) || [] };
+    var removed = cleanRemoved(ledger && ledger.removed);
+    if (removed.length) out.removed = removed;
+    return JSON.stringify(out);
+  }
+
+  // Union of two copies of the ledger by record id (this tab's copy and what is
+  // currently stored), ordered by record time. Tombstoned ids stay removed.
+  function mergeLedgers(mine, stored) {
+    var removed = cleanRemoved(((mine && mine.removed) || []).concat((stored && stored.removed) || []));
+    var gone = Object.create(null);
+    removed.forEach(function (id) { gone[id] = true; });
+    var seen = Object.create(null);
+    var list = [];
+    [mine, stored].forEach(function (src) {
+      var entries = src && Array.isArray(src.entries) ? src.entries : [];
+      entries.forEach(function (e) {
+        if (!e || typeof e.id !== "string" || seen[e.id] || gone[e.id]) return;
+        seen[e.id] = true;
+        list.push(e);
+      });
+    });
+    var decorated = list.map(function (e, i) { return { e: e, i: i, t: Date.parse(e.at) }; });
+    decorated.sort(function (a, b) {
+      if (isNaN(a.t) || isNaN(b.t) || a.t === b.t) return a.i - b.i;
+      return a.t - b.t;
+    });
+    return withRemoved({
+      version: 1,
+      entries: decorated.map(function (d) { return d.e; }),
+      recovered: !!((mine && mine.recovered) || (stored && stored.recovered))
+    }, removed);
+  }
+
+  // Clear every record known to this tab or currently stored, remembering their ids.
+  function clearLedger(mine, stored) {
+    var merged = mergeLedgers(mine, stored);
+    var removed = cleanRemoved((merged.removed || []).concat(merged.entries.map(function (e) { return e.id; })));
+    return withRemoved({ version: 1, entries: [], recovered: false }, removed);
   }
 
   function loadLedger(storage) {
@@ -579,7 +635,7 @@
       failures: failures,
       at: at
     };
-    return { ok: true, errors: [], entry: entry, ledger: { version: 1, entries: base.entries.concat([entry]), recovered: !!base.recovered } };
+    return { ok: true, errors: [], entry: entry, ledger: withRemoved({ version: 1, entries: base.entries.concat([entry]), recovered: !!base.recovered }, cleanRemoved(base.removed)) };
   }
 
   // ---------------------------------------------------------------------
@@ -692,6 +748,21 @@
     return out.join("");
   }
 
+  // Ledger table shows local time; the export must agree. Timestamps carrying a
+  // zone (Z or +HH:MM) are converted to local time; values without a zone are
+  // already local wall time (or plain dates / free text) and are kept as written.
+  function formatLedgerTime(at) {
+    var s = String(at == null ? "" : at);
+    if (/(?:Z|[+-]\d{2}:?\d{2})\s*$/i.test(s)) {
+      var d = new Date(s.trim());
+      if (!isNaN(d.getTime())) {
+        var p = function (n) { return String(n).padStart(2, "0"); };
+        return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + " " + p(d.getHours()) + ":" + p(d.getMinutes());
+      }
+    }
+    return s.slice(0, 16).replace("T", " ");
+  }
+
   function mdSafe(s) {
     return norm(s).replace(/\|/g, "\\|").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   }
@@ -731,7 +802,7 @@
       lines.push("|---|---|---|---|---|");
       entries.forEach(function (e) {
         var fl = e.failures.map(function (f) { return "后果：" + mdSafe(f.consequence) + "；错因：" + mdSafe(f.cause); }).join("<br>") || "—";
-        lines.push("| " + mdSafe(e.at.slice(0, 16).replace("T", " ")) + " | " + mdSafe(e.topic) + " | " + e.stage + " " + mdSafe(e.stageName) + " | " + (e.status === "passed" ? "PASS" : "FAILED") + " | " + fl + " |");
+        lines.push("| " + mdSafe(formatLedgerTime(e.at)) + " | " + mdSafe(e.topic) + " | " + e.stage + " " + mdSafe(e.stageName) + " | " + (e.status === "passed" ? "PASS" : "FAILED") + " | " + fl + " |");
       });
     }
     lines.push("");
@@ -761,6 +832,8 @@
     loadLedger: loadLedger,
     saveLedger: saveLedger,
     recordStage: recordStage,
+    mergeLedgers: mergeLedgers,
+    clearLedger: clearLedger,
     aggregate: aggregate,
     renderProgressSvg: renderProgressSvg,
     exportMarkdown: exportMarkdown
