@@ -607,6 +607,36 @@
         if (sf) failures.push(sf);
       });
     }
+    function copyFailure(f) {
+      return { consequence: f.consequence, cause: f.cause, at: typeof f.at === "string" ? f.at : "" };
+    }
+
+    // Failures recorded for this topic and stage since it was last passed.
+    // The page keeps those notes only for the current run, so regenerating the
+    // cards or reloading drops them from the pass payload.
+    function failuresSinceLastPass(entries, topicName, stage) {
+      var lastPass = -1;
+      var i;
+      for (i = 0; i < entries.length; i++) {
+        var prev = entries[i];
+        if (prev && prev.topic === topicName && prev.stage === stage && prev.status === "passed") lastPass = i;
+      }
+      var out = [];
+      for (i = lastPass + 1; i < entries.length; i++) {
+        var row = entries[i];
+        if (!row || row.topic !== topicName || row.stage !== stage || row.status !== "failed") continue;
+        var list = Array.isArray(row.failures) ? row.failures : [];
+        list.forEach(function (f) {
+          if (f && typeof f.consequence === "string" && typeof f.cause === "string") out.push(copyFailure(f));
+        });
+      }
+      return out;
+    }
+
+    function failureNoteKey(f) {
+      return (f.at || "") + "\0" + (f.consequence || "") + "\0" + (f.cause || "");
+    }
+
     var status;
     if (payload.outcome === "pass") {
       var ev = evaluateStage(quest, payload.checked);
@@ -614,6 +644,18 @@
         return { ok: false, errors: ["还有 " + (ev.total - ev.checked) + " 条验收项未勾选，不能判定 PASS"], ledger: base };
       }
       status = "passed";
+      var prior = failuresSinceLastPass(base.entries, topic, quest.stage);
+      if (prior.length) {
+        var seenNotes = Object.create(null);
+        var mergedNotes = [];
+        prior.concat(failures).forEach(function (f) {
+          var k = failureNoteKey(f);
+          if (seenNotes[k]) return;
+          seenNotes[k] = true;
+          mergedNotes.push(f);
+        });
+        failures = mergedNotes;
+      }
     } else if (payload.outcome === "fail") {
       var vf = validateFailure(payload.failure);
       if (!vf.ok) return { ok: false, errors: vf.errors, ledger: base };

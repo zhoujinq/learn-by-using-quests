@@ -6,7 +6,7 @@
   "type": "module",
   "license": "MIT",
   "scripts": {
-    "test": "node --test tests/unit.test.mjs tests/round48.test.mjs",
+    "test": "node --test tests/unit.test.mjs tests/round48.test.mjs tests/round70.test.mjs",
     "test:e2e": "node tests/e2e.mjs",
     "build": "node scripts/build.mjs"
   }

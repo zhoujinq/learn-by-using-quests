@@ -381,6 +381,7 @@
       var i = Number(b.dataset.idx);
       var q = current.quests[i];
       if (b.classList.contains("btn-pass")) {
+        syncFromStorage();
         var res = C.recordStage(ledger, { outcome: "pass", quest: q, checked: run[i].checked, topic: current.topic, failures: run[i].failures });
         if (!res.ok) { gateMsg(i, res.errors.join("；"), "error"); return; }
         ledger = res.ledger;
@@ -415,6 +416,11 @@
     });
 
     function fmtTime(iso) {
+      var raw = String(iso == null ? "" : iso).trim();
+      // A date-only value is parsed as UTC midnight, so formatting it in local
+      // time invents 08:00 in China and can roll the calendar day backward
+      // west of UTC. Keep the written date, matching the Markdown export.
+      if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return esc(raw);
       var d = new Date(iso);
       if (isNaN(d.getTime())) return esc(iso);
       var p = function (n) { return String(n).padStart(2, "0"); };
