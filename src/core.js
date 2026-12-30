@@ -517,7 +517,9 @@
       };
     });
     var removed = cleanRemoved(data.removed);
-    var kept = removed.length ? good.filter(function (e) { return removed.indexOf(e.id) === -1; }) : good;
+    var gone = Object.create(null);
+    removed.forEach(function (id) { gone[id] = true; });
+    var kept = removed.length ? good.filter(function (e) { return !isRemoved(e, gone); }) : good;
     return withRemoved({ version: 1, entries: kept, recovered: good.length !== data.entries.length || droppedFailures }, removed);
   }
 
@@ -563,6 +565,33 @@
     return n === 0 ? base : base + "~" + n;
   }
 
+  // Recover the original ids encoded in a derived id, verifying that the
+  // derived id belongs to this record's content.
+  function duplicateAncestors(e) {
+    var ancestors = [];
+    if (e.id.indexOf("~dup~") === -1) return ancestors;
+    var id = e.id;
+    var content;
+    while (id.indexOf("~dup~") !== -1) {
+      var match = /~dup~[0-9a-z]+-[0-9a-z]+(?:~[1-9][0-9]*)?$/.exec(id);
+      if (!match) break;
+      var parent = id.slice(0, match.index);
+      if (content === undefined) content = entryContent(e);
+      var base = duplicateIdBase(parent, content);
+      var suffix = id.slice(base.length);
+      if (id.indexOf(base) !== 0) break;
+      if (suffix !== "" && !/^~[1-9][0-9]*$/.test(suffix)) break;
+      ancestors.push(parent);
+      id = parent;
+    }
+    return ancestors;
+  }
+
+  function isRemoved(e, gone) {
+    if (gone[e.id]) return true;
+    return duplicateAncestors(e).some(function (id) { return !!gone[id]; });
+  }
+
   // Union of two copies of the ledger by record id (this tab's copy and what is
   // currently stored), ordered by record time. Tombstoned ids stay removed.
   // Different records that share an id are all kept under distinct ids.
@@ -575,7 +604,7 @@
     [mine, stored].forEach(function (src) {
       var entries = src && Array.isArray(src.entries) ? src.entries : [];
       entries.forEach(function (e) {
-        if (!e || typeof e.id !== "string" || gone[e.id]) return;
+        if (!e || typeof e.id !== "string" || isRemoved(e, gone)) return;
         input.push(e);
         if (!byId[e.id]) byId[e.id] = [];
         byId[e.id].push(e);
@@ -619,7 +648,8 @@
       var base = duplicateIdBase(e.id, entryContent(e));
       for (var n = 0; ; n++) {
         var candidate = duplicateId(base, n);
-        if (gone[candidate]) continue;
+        // This record was cleared under its derived id; do not give it a new id.
+        if (gone[candidate]) return;
         if (seen[candidate]) {
           if (sameContent(seen[candidate], e)) return;
           continue;
@@ -653,7 +683,18 @@
   // Clear every record known to this tab or currently stored, remembering their ids.
   function clearLedger(mine, stored) {
     var merged = mergeLedgers(mine, stored);
-    var removed = cleanRemoved((merged.removed || []).concat(merged.entries.map(function (e) { return e.id; })));
+    var ids = (merged.removed || []).concat(merged.entries.map(function (e) { return e.id; }));
+    // Keep every id from both copies, including ids that merging replaced.
+    var sources = mine === stored ? [mine] : [mine, stored];
+    sources.forEach(function (src) {
+      var entries = src && Array.isArray(src.entries) ? src.entries : [];
+      entries.forEach(function (e) {
+        if (!e || typeof e.id !== "string") return;
+        ids.push(e.id);
+        duplicateAncestors(e).forEach(function (id) { ids.push(id); });
+      });
+    });
+    var removed = cleanRemoved(ids);
     return withRemoved({ version: 1, entries: [], recovered: false }, removed);
   }
 
