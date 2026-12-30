@@ -1,7 +1,7 @@
 (function (root) {
   "use strict";
 
-  var VERSION = "0.1.1";
+  var VERSION = "0.1.2";
   var STORAGE_KEY = "lbuq.ledger.v1";
   var MIN_FAILURE_CHARS = 4;
   var MIN_TOPIC_CHARS = 2;
@@ -528,21 +528,108 @@
     return JSON.stringify(out);
   }
 
+  // Compare records as they are stored, so a newly recorded entry and its
+  // reloaded copy are recognized as the same record.
+  function entryContent(e) {
+    var failures = Array.isArray(e.failures)
+      ? e.failures.map(sanitizeFailure).filter(function (f) { return !!f; })
+      : e.failures;
+    return JSON.stringify([
+      typeof e.topic === "string" ? norm(e.topic) : e.topic,
+      e.stage,
+      typeof e.stageName === "string" && norm(e.stageName)
+        ? norm(e.stageName) : ((findById(STAGES, e.stage) || {}).name || ""),
+      typeof e.title === "string" ? e.title : "",
+      typeof e.level === "string" ? e.level : "",
+      typeof e.levelLabel === "string" ? e.levelLabel : "",
+      e.status,
+      Array.isArray(e.checks) ? e.checks.filter(function (c) { return typeof c === "string"; }) : [],
+      failures,
+      e.at
+    ]);
+  }
+
+  function duplicateIdBase(id, content) {
+    var h1 = 2166136261, h2 = 5381;
+    for (var i = 0; i < content.length; i++) {
+      var c = content.charCodeAt(i);
+      h1 = Math.imul(h1 ^ c, 16777619) >>> 0;
+      h2 = (Math.imul(h2, 33) ^ c) >>> 0;
+    }
+    return id + "~dup~" + h1.toString(36) + "-" + h2.toString(36);
+  }
+
+  function duplicateId(base, n) {
+    return n === 0 ? base : base + "~" + n;
+  }
+
   // Union of two copies of the ledger by record id (this tab's copy and what is
   // currently stored), ordered by record time. Tombstoned ids stay removed.
+  // Different records that share an id are all kept under distinct ids.
   function mergeLedgers(mine, stored) {
     var removed = cleanRemoved(((mine && mine.removed) || []).concat((stored && stored.removed) || []));
     var gone = Object.create(null);
     removed.forEach(function (id) { gone[id] = true; });
-    var seen = Object.create(null);
-    var list = [];
+    var input = [];
+    var byId = Object.create(null);
     [mine, stored].forEach(function (src) {
       var entries = src && Array.isArray(src.entries) ? src.entries : [];
       entries.forEach(function (e) {
-        if (!e || typeof e.id !== "string" || seen[e.id] || gone[e.id]) return;
-        seen[e.id] = true;
-        list.push(e);
+        if (!e || typeof e.id !== "string" || gone[e.id]) return;
+        input.push(e);
+        if (!byId[e.id]) byId[e.id] = [];
+        byId[e.id].push(e);
       });
+    });
+
+    var seen = Object.create(null);
+    var list = [];
+    function sameContent(a, b) {
+      return a === b || entryContent(a) === entryContent(b);
+    }
+
+    var hasRepairedIds = Object.keys(byId).some(function (id) {
+      return id.indexOf("~dup~") !== -1;
+    });
+
+    input.forEach(function (e) {
+      var id = e.id;
+
+      // A stale tab may still hold a record under its original shared id.
+      // Map it to the distinct id already assigned by an earlier merge.
+      if (hasRepairedIds) {
+        var baseForAlias = duplicateIdBase(e.id, entryContent(e));
+        for (var a = 0; ; a++) {
+          var alias = duplicateId(baseForAlias, a);
+          if (!byId[alias]) break;
+          if (byId[alias].some(function (other) { return sameContent(other, e); })) {
+            id = alias;
+            break;
+          }
+        }
+      }
+
+      if (!seen[id]) {
+        seen[id] = id === e.id ? e : copyEntryWithId(e, id);
+        list.push(seen[id]);
+        return;
+      }
+      if (sameContent(seen[id], e)) return;
+
+      var base = duplicateIdBase(e.id, entryContent(e));
+      for (var n = 0; ; n++) {
+        var candidate = duplicateId(base, n);
+        if (gone[candidate]) continue;
+        if (seen[candidate]) {
+          if (sameContent(seen[candidate], e)) return;
+          continue;
+        }
+        // Do not take an id that another stored record already uses.
+        if (byId[candidate]) continue;
+        seen[candidate] = copyEntryWithId(e, candidate);
+        list.push(seen[candidate]);
+        return;
+      }
     });
     var decorated = list.map(function (e, i) { return { e: e, i: i, t: Date.parse(e.at) }; });
     decorated.sort(function (a, b) {
@@ -554,6 +641,13 @@
       entries: decorated.map(function (d) { return d.e; }),
       recovered: !!((mine && mine.recovered) || (stored && stored.recovered))
     }, removed);
+  }
+
+  function copyEntryWithId(e, id) {
+    var out = {};
+    Object.keys(e).forEach(function (k) { out[k] = e[k]; });
+    out.id = id;
+    return out;
   }
 
   // Clear every record known to this tab or currently stored, remembering their ids.
@@ -584,6 +678,19 @@
 
   function makeId(now, rand) {
     return "q_" + Number(now).toString(36) + "_" + Math.floor((rand == null ? Math.random() : rand) * 1e6).toString(36);
+  }
+
+  // Newly generated ids must not reuse an existing or cleared record's id.
+  function newRecordId(base, at) {
+    var initial = makeId(Date.parse(at) || Date.now());
+    var used = Object.create(null);
+    cleanRemoved(base.removed).forEach(function (id) { used[id] = true; });
+    base.entries.forEach(function (e) {
+      if (e && typeof e.id === "string") used[e.id] = true;
+    });
+    var id = initial;
+    for (var n = 1; used[id]; n++) id = initial + "~" + n;
+    return id;
   }
 
   // Record a stage result. Passing requires every check ticked; failing requires
@@ -665,7 +772,7 @@
       return { ok: false, errors: ["未知的结算类型"], ledger: base };
     }
     var entry = {
-      id: payload.id || makeId(Date.parse(at) || Date.now()),
+      id: payload.id || newRecordId(base, at),
       topic: topic,
       stage: quest.stage,
       stageName: quest.stageName || "",

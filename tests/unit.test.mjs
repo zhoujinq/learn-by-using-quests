@@ -39,12 +39,12 @@ test("paired link to learn-not-hoard exists (top + bottom)", () => {
   assert.match(html, /id="pair-link-bottom" href="https:\/\/github\.com\/zhoujinq\/learn-not-hoard"/);
 });
 
-test("version metadata: package.json 0.1.1, CHANGELOG and README mention v0.1.1", () => {
+test("version metadata: package.json 0.1.2, CHANGELOG and README mention v0.1.2", () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
-  assert.equal(pkg.version, "0.1.1");
-  assert.equal(C.VERSION, "0.1.1");
-  assert.match(fs.readFileSync(path.join(root, "CHANGELOG.md"), "utf8"), /\[0\.1\.1\]/);
-  assert.match(fs.readFileSync(path.join(root, "README.md"), "utf8"), /v0\.1\.1/);
+  assert.equal(pkg.version, "0.1.2");
+  assert.equal(C.VERSION, "0.1.2");
+  assert.match(fs.readFileSync(path.join(root, "CHANGELOG.md"), "utf8"), /\[0\.1\.2\]/);
+  assert.match(fs.readFileSync(path.join(root, "README.md"), "utf8"), /v0\.1\.2/);
 });
 
 test("4 built-in examples across different domains", () => {
