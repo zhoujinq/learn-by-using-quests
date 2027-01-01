@@ -361,6 +361,64 @@ async function runViewport(vp) {
     dialogAction = "dismiss";
   });
 
+  check("unreadable ledger is backed up before saving or clearing and remains downloadable", async () => {
+    const ctx = await browser.newContext({ viewport: vp.viewport, isMobile: !!vp.isMobile, hasTouch: !!vp.hasTouch, acceptDownloads: true });
+    try {
+      const p = await ctx.newPage();
+      p.on("pageerror", (err) => pageErrors.push(String(err)));
+      p.on("dialog", (d) => d.accept());
+      await p.goto(baseUrl, { waitUntil: "networkidle" });
+      const raw = '{"version":1,"entries":[{"id":"q1","topic":"截断';
+      await p.evaluate((value) => localStorage.setItem("lbuq.ledger.v1", value), raw);
+      await p.reload({ waitUntil: "networkidle" });
+      assert.equal(await p.locator("#ledger-backups").isVisible(), false);
+      await p.click('#example-chips .chip[data-topic="Git Rebase 冲突处理"]');
+      await p.click('.gate[data-idx="0"] .btn-fail');
+      await p.fill('.fail-form[data-idx="0"] .f-consequence', "rebase 中途停下出现冲突");
+      await p.fill('.fail-form[data-idx="0"] .f-cause', "没有检查冲突的文件内容");
+
+      await p.evaluate(() => {
+        window.__backupOriginalSetItem = Storage.prototype.setItem;
+        Storage.prototype.setItem = function (k, v) {
+          if (String(k).startsWith("lbuq.ledger.v1.unreadable.")) throw new DOMException("quota", "QuotaExceededError");
+          return window.__backupOriginalSetItem.call(this, k, v);
+        };
+      });
+      await p.click('.fail-form[data-idx="0"] .btn-save-fail');
+      assert.equal(await p.evaluate(() => localStorage.getItem("lbuq.ledger.v1")), raw);
+      assert.match(await p.textContent("#ledger-msg"), /损坏原文未能备份，已停止覆盖/);
+      await p.evaluate(() => {
+        Storage.prototype.setItem = window.__backupOriginalSetItem;
+        delete window.__backupOriginalSetItem;
+      });
+
+      await p.reload({ waitUntil: "networkidle" });
+      await p.click('#example-chips .chip[data-topic="Git Rebase 冲突处理"]');
+      await p.click('.gate[data-idx="0"] .btn-fail');
+      await p.fill('.fail-form[data-idx="0"] .f-consequence', "rebase 中途停下出现冲突");
+      await p.fill('.fail-form[data-idx="0"] .f-cause', "没有检查冲突的文件内容");
+      await p.click('.fail-form[data-idx="0"] .btn-save-fail');
+      assert.equal(await p.locator("#ledger-backups").isVisible(), true);
+      assert.equal(await p.evaluate(() => JSON.parse(localStorage.getItem("lbuq.ledger.v1")).entries.length), 1);
+
+      await p.reload({ waitUntil: "networkidle" });
+      const [dl] = await Promise.all([p.waitForEvent("download"), p.click("#ledger-backups .btn-download-backup")]);
+      assert.deepEqual(fs.readFileSync(await dl.path()), Buffer.from(raw, "utf8"));
+
+      await p.evaluate(() => localStorage.setItem("lbuq.ledger.v1", "null"));
+      await p.reload({ waitUntil: "networkidle" });
+      await p.click("#btn-clear-ledger");
+      const saved = await p.evaluate(() => Object.keys(localStorage)
+        .filter((k) => k.startsWith("lbuq.ledger.v1.unreadable.")).map((k) => localStorage.getItem(k)));
+      assert.deepEqual(saved.sort(), [raw, "null"].sort());
+      assert.equal(await p.locator("#ledger-backups .btn-download-backup").count(), 2);
+      const overflow = await p.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      assert.ok(overflow <= 1, "backup panel should not cause horizontal overflow");
+    } finally {
+      await ctx.close();
+    }
+  });
+
   const failures = [];
   for (const [name, fn] of checks) {
     try { await fn(); } catch (e) { failures.push(name + ": " + (e && e.message)); }

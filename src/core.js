@@ -1,8 +1,9 @@
 (function (root) {
   "use strict";
 
-  var VERSION = "0.1.2";
+  var VERSION = "0.1.3";
   var STORAGE_KEY = "lbuq.ledger.v1";
+  var UNREADABLE_BACKUP_PREFIX = STORAGE_KEY + ".unreadable.";
   var MIN_FAILURE_CHARS = 4;
   var MIN_TOPIC_CHARS = 2;
   var MAX_TOPIC_CHARS = 60;
@@ -708,13 +709,98 @@
     }
   }
 
-  function saveLedger(storage, ledger) {
+  // Only data that is unreadable as a whole needs a backup. A readable object
+  // with some invalid entries is cleaned item by item by parseLedger.
+  function isUnreadableLedger(raw) {
+    if (raw == null || raw === "") return false;
+    var data;
     try {
-      storage.setItem(STORAGE_KEY, serializeLedger(ledger));
-      return true;
+      data = JSON.parse(raw);
     } catch (err) {
-      return false;
+      return true;
     }
+    return !data || typeof data !== "object" || Array.isArray(data) || !Array.isArray(data.entries);
+  }
+
+  function readUnreadableBackups(storage) {
+    var backups = [];
+    if (typeof storage.key === "function") {
+      var count = storage.length;
+      for (var i = 0; i < count; i++) {
+        var k = storage.key(i);
+        if (typeof k === "string" && k.indexOf(UNREADABLE_BACKUP_PREFIX) === 0) {
+          var value = storage.getItem(k);
+          if (value != null) backups.push({ key: k, value: value });
+        }
+      }
+    } else {
+      // Simple storage adapters and the in-memory fallback only implement getItem and setItem.
+      for (var n = 1; ; n++) {
+        var key = UNREADABLE_BACKUP_PREFIX + n;
+        var v = storage.getItem(key);
+        if (v == null) break;
+        backups.push({ key: key, value: v });
+      }
+    }
+    return backups.sort(function (a, b) {
+      var x = Number(a.key.slice(UNREADABLE_BACKUP_PREFIX.length));
+      var y = Number(b.key.slice(UNREADABLE_BACKUP_PREFIX.length));
+      return x - y;
+    });
+  }
+
+  // Returns null when the stored backups cannot be read.
+  function listUnreadableBackups(storage) {
+    try {
+      return readUnreadableBackups(storage);
+    } catch (err) {
+      return null;
+    }
+  }
+
+  function saveLedgerWithStatus(storage, ledger) {
+    var raw;
+    try {
+      raw = storage.getItem(STORAGE_KEY);
+    } catch (err) {
+      return { ok: false, error: "read" };
+    }
+    try {
+      var serialized = serializeLedger(ledger);
+      if (isUnreadableLedger(raw)) {
+        try {
+          var backupKey = null;
+          var backups = readUnreadableBackups(storage);
+          // Reuse an identical backup, for example when the previous overwrite failed.
+          for (var i = 0; i < backups.length; i++) {
+            if (backups[i].value === raw) { backupKey = backups[i].key; break; }
+          }
+          if (backupKey === null) {
+            var n = 1;
+            while (storage.getItem(UNREADABLE_BACKUP_PREFIX + n) != null) n++;
+            backupKey = UNREADABLE_BACKUP_PREFIX + n;
+            storage.setItem(backupKey, raw);
+          }
+          if (storage.getItem(backupKey) !== raw) return { ok: false, error: "backup" };
+        } catch (err) {
+          return { ok: false, error: "backup" };
+        }
+        // Do not overwrite content that changed after it was backed up.
+        try {
+          if (storage.getItem(STORAGE_KEY) !== raw) return { ok: false, error: "read" };
+        } catch (err) {
+          return { ok: false, error: "read" };
+        }
+      }
+      storage.setItem(STORAGE_KEY, serialized);
+      return { ok: true, error: "" };
+    } catch (err) {
+      return { ok: false, error: "write" };
+    }
+  }
+
+  function saveLedger(storage, ledger) {
+    return saveLedgerWithStatus(storage, ledger).ok;
   }
 
   function makeId(now, rand) {
@@ -1004,6 +1090,7 @@
   var api = {
     VERSION: VERSION,
     STORAGE_KEY: STORAGE_KEY,
+    UNREADABLE_BACKUP_PREFIX: UNREADABLE_BACKUP_PREFIX,
     STAGES: STAGES,
     LEVELS: LEVELS,
     DURATIONS: DURATIONS,
@@ -1021,6 +1108,8 @@
     serializeLedger: serializeLedger,
     loadLedger: loadLedger,
     saveLedger: saveLedger,
+    saveLedgerWithStatus: saveLedgerWithStatus,
+    listUnreadableBackups: listUnreadableBackups,
     recordStage: recordStage,
     mergeLedgers: mergeLedgers,
     clearLedger: clearLedger,

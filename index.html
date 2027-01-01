@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>用以促学 · 情境化任务生成器与闯关工作台 v0.1.2</title>
+  <title>用以促学 · 情境化任务生成器与闯关工作台 v0.1.3</title>
   <meta name="description" content="把正在学的知识点变成 3 个必须用到它才能过关、做错会看到真实后果的递进情境任务。" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23f5f3ef'/%3E%3Cpath d='M7 22l5-6 4 3 8-10' fill='none' stroke='%232f5d45' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='24' cy='9' r='2.5' fill='%23b8895a'/%3E%3C/svg%3E" />
   <style>
@@ -82,6 +82,7 @@
     button.btn.small { padding: 5px 10px; font-size: 13px; }
     .msg { margin-top: 10px; font-size: 13px; min-height: 1.2em; }
     .msg.error { color: var(--red); }
+    #ledger-backups[hidden] { display: none; }
     .msg.ok { color: var(--accent); }
     .quest-meta { font-size: 13px; color: var(--ink-muted); margin: 18px 0 10px; }
     .quest-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
@@ -136,7 +137,7 @@
 <body>
   <div class="wrap">
     <header class="hero">
-      <div class="eyebrow">Learn by Using · Quests · v0.1.2</div>
+      <div class="eyebrow">Learn by Using · Quests · v0.1.3</div>
       <h1>用以促学：情境化任务生成器与闯关工作台</h1>
       <p class="lead">把「正在学的知识点」变成 3 个递进的真实情境任务：<strong>不用到这个知识就过不了关，做错会看到真实的失败后果</strong>，并且只能靠客观勾选的验收项过关。不做换皮刷题。</p>
       <a class="pair-link" id="pair-link-top" href="https://zhoujinq.github.io/learn-not-hoard/" target="_blank" rel="noopener">配对方法 ← 反囤积学习工作台 learn-not-hoard：那边管住「只囤资料不动手」，这边负责「设计必须动手才能过关的情境」</a>
@@ -188,6 +189,10 @@
       <div class="quest-grid" id="gate-cards"><p class="sub" id="gate-empty">请先在模块 A 生成任务卡。</p></div>
       <h3 style="margin:22px 0 4px;font-size:17px;">已攻克能力账本</h3>
       <div class="msg" id="ledger-msg" role="status" aria-live="polite"></div>
+      <div class="msg" id="ledger-backups" hidden>
+        <div id="ledger-backups-msg" aria-live="polite"></div>
+        <div class="actions" id="ledger-backups-list"></div>
+      </div>
       <div class="table-scroll">
         <table class="ledger-table" id="ledger-table">
           <thead><tr><th>时间</th><th>知识点</th><th>关卡</th><th>结果</th><th>失败后果 / 错因</th></tr></thead>
@@ -214,7 +219,7 @@
     </section>
 
     <footer>
-      learn-by-using-quests v0.1.2 · 零外部依赖，数据只保存在本机浏览器 localStorage · 所有示例均为虚构情境 ·
+      learn-by-using-quests v0.1.3 · 零外部依赖，数据只保存在本机浏览器 localStorage · 所有示例均为虚构情境 ·
       <a href="https://zhoujinq.github.io/learn-not-hoard/" target="_blank" rel="noopener">learn-not-hoard 在线工作台</a>
     </footer>
   </div>
@@ -223,8 +228,9 @@
 (function (root) {
   "use strict";
 
-  var VERSION = "0.1.2";
+  var VERSION = "0.1.3";
   var STORAGE_KEY = "lbuq.ledger.v1";
+  var UNREADABLE_BACKUP_PREFIX = STORAGE_KEY + ".unreadable.";
   var MIN_FAILURE_CHARS = 4;
   var MIN_TOPIC_CHARS = 2;
   var MAX_TOPIC_CHARS = 60;
@@ -930,13 +936,98 @@
     }
   }
 
-  function saveLedger(storage, ledger) {
+  // Only data that is unreadable as a whole needs a backup. A readable object
+  // with some invalid entries is cleaned item by item by parseLedger.
+  function isUnreadableLedger(raw) {
+    if (raw == null || raw === "") return false;
+    var data;
     try {
-      storage.setItem(STORAGE_KEY, serializeLedger(ledger));
-      return true;
+      data = JSON.parse(raw);
     } catch (err) {
-      return false;
+      return true;
     }
+    return !data || typeof data !== "object" || Array.isArray(data) || !Array.isArray(data.entries);
+  }
+
+  function readUnreadableBackups(storage) {
+    var backups = [];
+    if (typeof storage.key === "function") {
+      var count = storage.length;
+      for (var i = 0; i < count; i++) {
+        var k = storage.key(i);
+        if (typeof k === "string" && k.indexOf(UNREADABLE_BACKUP_PREFIX) === 0) {
+          var value = storage.getItem(k);
+          if (value != null) backups.push({ key: k, value: value });
+        }
+      }
+    } else {
+      // Simple storage adapters and the in-memory fallback only implement getItem and setItem.
+      for (var n = 1; ; n++) {
+        var key = UNREADABLE_BACKUP_PREFIX + n;
+        var v = storage.getItem(key);
+        if (v == null) break;
+        backups.push({ key: key, value: v });
+      }
+    }
+    return backups.sort(function (a, b) {
+      var x = Number(a.key.slice(UNREADABLE_BACKUP_PREFIX.length));
+      var y = Number(b.key.slice(UNREADABLE_BACKUP_PREFIX.length));
+      return x - y;
+    });
+  }
+
+  // Returns null when the stored backups cannot be read.
+  function listUnreadableBackups(storage) {
+    try {
+      return readUnreadableBackups(storage);
+    } catch (err) {
+      return null;
+    }
+  }
+
+  function saveLedgerWithStatus(storage, ledger) {
+    var raw;
+    try {
+      raw = storage.getItem(STORAGE_KEY);
+    } catch (err) {
+      return { ok: false, error: "read" };
+    }
+    try {
+      var serialized = serializeLedger(ledger);
+      if (isUnreadableLedger(raw)) {
+        try {
+          var backupKey = null;
+          var backups = readUnreadableBackups(storage);
+          // Reuse an identical backup, for example when the previous overwrite failed.
+          for (var i = 0; i < backups.length; i++) {
+            if (backups[i].value === raw) { backupKey = backups[i].key; break; }
+          }
+          if (backupKey === null) {
+            var n = 1;
+            while (storage.getItem(UNREADABLE_BACKUP_PREFIX + n) != null) n++;
+            backupKey = UNREADABLE_BACKUP_PREFIX + n;
+            storage.setItem(backupKey, raw);
+          }
+          if (storage.getItem(backupKey) !== raw) return { ok: false, error: "backup" };
+        } catch (err) {
+          return { ok: false, error: "backup" };
+        }
+        // Do not overwrite content that changed after it was backed up.
+        try {
+          if (storage.getItem(STORAGE_KEY) !== raw) return { ok: false, error: "read" };
+        } catch (err) {
+          return { ok: false, error: "read" };
+        }
+      }
+      storage.setItem(STORAGE_KEY, serialized);
+      return { ok: true, error: "" };
+    } catch (err) {
+      return { ok: false, error: "write" };
+    }
+  }
+
+  function saveLedger(storage, ledger) {
+    return saveLedgerWithStatus(storage, ledger).ok;
   }
 
   function makeId(now, rand) {
@@ -1226,6 +1317,7 @@
   var api = {
     VERSION: VERSION,
     STORAGE_KEY: STORAGE_KEY,
+    UNREADABLE_BACKUP_PREFIX: UNREADABLE_BACKUP_PREFIX,
     STAGES: STAGES,
     LEVELS: LEVELS,
     DURATIONS: DURATIONS,
@@ -1243,6 +1335,8 @@
     serializeLedger: serializeLedger,
     loadLedger: loadLedger,
     saveLedger: saveLedger,
+    saveLedgerWithStatus: saveLedgerWithStatus,
+    listUnreadableBackups: listUnreadableBackups,
     recordStage: recordStage,
     mergeLedgers: mergeLedgers,
     clearLedger: clearLedger,
@@ -1467,12 +1561,20 @@
 
     function persistLedger(replace) {
       if (!replace) syncFromStorage();
-      var ok = C.saveLedger(storage, ledger);
+      var result = C.saveLedgerWithStatus(storage, ledger);
+      var ok = result.ok;
       if (!ok || !storagePersistent) {
-        setMsg("#ledger-msg", "本地存储写入失败，本次记录只保留在当前页面，刷新后会丢失。", "error");
+        var message = "本地存储写入失败，本次记录只保留在当前页面，刷新后会丢失。";
+        if (!ok && result.error === "backup") {
+          message = "损坏原文未能备份，已停止覆盖，损坏原文仍保留在本地存储。当前页面的更改刷新后会丢失。";
+        } else if (!ok && result.error === "read") {
+          message = "无法确认本地账本原文，已停止覆盖。当前页面的更改刷新后会丢失。";
+        }
+        setMsg("#ledger-msg", message, "error");
       } else {
         setMsg("#ledger-msg", "", "");
       }
+      renderUnreadableBackups();
       return ok;
     }
 
@@ -1512,8 +1614,8 @@
       $("#md-preview").textContent = C.exportMarkdown(ledger, current);
     }
 
-    function downloadText(filename, text) {
-      var blob = new Blob([text], { type: "text/markdown;charset=utf-8" });
+    function downloadText(filename, text, type) {
+      var blob = new Blob([text], { type: type || "text/markdown;charset=utf-8" });
       var url = URL.createObjectURL(blob);
       var a = document.createElement("a");
       a.href = url;
@@ -1521,6 +1623,35 @@
       document.body.appendChild(a);
       a.click();
       setTimeout(function () { URL.revokeObjectURL(url); a.remove(); }, 0);
+    }
+
+    function renderUnreadableBackups() {
+      var backups = C.listUnreadableBackups(storage);
+      if (backups === null) return;
+      var panel = $("#ledger-backups");
+      var listEl = $("#ledger-backups-list");
+      panel.hidden = backups.length === 0;
+      listEl.textContent = "";
+      $("#ledger-backups-msg").textContent = backups.length
+        ? "本机浏览器保存了 " + backups.length + " 份损坏账本的原文备份，清空账本不会删除这些备份。你可以下载损坏原文。"
+        : "";
+      backups.forEach(function (backup, index) {
+        var b = document.createElement("button");
+        b.type = "button";
+        b.className = "btn secondary small btn-download-backup";
+        b.textContent = "下载损坏原文 " + (index + 1);
+        b.addEventListener("click", function () {
+          try {
+            var value = storage.getItem(backup.key);
+            if (value == null) throw new Error("missing backup");
+            var suffix = backup.key.slice(C.UNREADABLE_BACKUP_PREFIX.length).replace(/[^A-Za-z0-9_-]/g, "_");
+            downloadText("learn-by-using-quests-unreadable-" + suffix + ".txt", value, "text/plain;charset=utf-8");
+          } catch (err) {
+            setMsg("#ledger-msg", "损坏原文备份读取失败，未能下载。", "error");
+          }
+        });
+        listEl.appendChild(b);
+      });
     }
 
     $("#btn-export-md").addEventListener("click", function () {
@@ -1544,8 +1675,11 @@
     $("#input-topic").addEventListener("keydown", function (e) { if (e.key === "Enter") generate(); });
 
     window.addEventListener("storage", function (e) {
-      if (e.key !== null && e.key !== C.STORAGE_KEY) return;
+      var isBackup = typeof e.key === "string" && e.key.indexOf(C.UNREADABLE_BACKUP_PREFIX) === 0;
+      if (e.key !== null && e.key !== C.STORAGE_KEY && !isBackup) return;
       if (e.storageArea && storagePersistent && e.storageArea !== storage) return;
+      renderUnreadableBackups();
+      if (isBackup) return;
       syncFromStorage();
       renderLedger();
       renderStats();
@@ -1554,6 +1688,7 @@
     if (ledger.recovered) setMsg("#ledger-msg", "检测到本地账本数据损坏，已自动恢复为可用状态（保留其中完好的记录）。", "error");
     renderLedger();
     renderStats();
+    renderUnreadableBackups();
   })();
   </script>
 </body>
